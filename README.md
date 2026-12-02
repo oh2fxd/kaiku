@@ -27,19 +27,27 @@ If XPowersLib lives somewhere else, export `KAIKU_XPOWERSLIB=/path/to/XPowersLib
 before building. The library is pinned older than current `master` because
 this firmware calls `fuelGaugeControl()`, which upstream removed in 2025-11.
 
-The firmware starts with **no station configured**: the default callsign is
-`NOCALL`, the iGate and the tracker profile are off, there is no WiFi network
-and no APRS-IS login. Everything is set after the first boot, either from the
-serial shell (the console starts when a host is attached before power-up) or
-from the web UI:
+The firmware starts with **no station configured**: the callsign is `NOCALL`,
+the iGate is off, WiFi is off and there is no APRS-IS login. The tracker
+profile is the one thing that is on by default, so a fresh device beacons as
+soon as it has a GNSS fix - set `tracker off` first if you only want an iGate.
+
+Everything is set after the first boot, either from the web UI (open
+`https://<device>/`, the API key defaults to `123456789`, and nothing is saved
+until you press Save) or from the serial shell. The console only starts when a
+host is attached before power-up; commands end with CR:
 
 ```sh
-mycall N0CALL-9        # your callsign and SSID
-pos 60.1700 25.0000    # static position for the iGate profile
-wifi "SSID" "password" # join a network
-aprs-pass <passcode>   # your APRS-IS passcode (calculated in the web UI)
-igate on              # iGate profile
-tracker on            # tracker profile
+mycall N0CALL-9          # callsign and SSID
+symbol />                # station symbol (or pick one in the web UI)
+pos 60.1700 25.0000      # static position, used by the iGate profile
+ap 0 "MyNetwork" "secret"  # WiFi network slot 0
+wifi on
+igate on                 # iGate profile
+igate-user N0CALL        # APRS-IS login
+igate-pass 13023         # your passcode, see the iGate tab
+tracker on | tracker off # tracker profile
+squelch 0                # software squelch; required for RX on the SA868
 ```
 
 The API key defaults to `123456789` (upstream behaviour) and every REST call
