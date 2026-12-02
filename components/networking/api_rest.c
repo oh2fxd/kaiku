@@ -31,6 +31,7 @@
 #include "restapi.h"
 #include "digipeater.h"
 #include "igate.h"
+#include "tracker.h"
 #include "tracklogger.h"
 #include "encryption.h"
 #include "gui.h"
@@ -69,7 +70,6 @@ static esp_err_t system_info_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "freefs", fatfs_free() );
     cJSON_AddStringToObject(root, "ap", wifi_getConnectedAp(buf));
     cJSON_AddStringToObject(root, "ipaddr", wifi_getIpAddr(buf));
-    cJSON_AddStringToObject(root, "mdns", mdns_hostname(buf));
     cJSON_AddBoolToObject(root, "softap", wifi_softAp_isEnabled());
     
     int16_t vbatt = batt_voltage();
@@ -318,8 +318,12 @@ static esp_err_t digi_put_handler(httpd_req_t *req)
     set_byte_param("DIGIPEATER.on", digiOn);
     digipeater_activate(digiOn);
     
+    /* One profile at a time: the iGate profile wins when it is selected, and
+     * selecting it disables the tracker (hdl_igate does that). */
     bool igateOn = JSON_BOOL(root, "igateOn");
     set_byte_param("IGATE.on", igateOn);
+    set_byte_param("TRACKER.on", !igateOn);
+    tracker_off();
     igate_activate(igateOn); 
     
     cJSON_Delete(root);
@@ -499,31 +503,6 @@ static esp_err_t misc_put_handler(httpd_req_t *req)
 
 
 /******************************************************************
- *   GET handler for mDNS info about trackers on LAN
- ******************************************************************/
-
-static esp_err_t trackers_handler(httpd_req_t *req) {   
-    rest_cors_enable(req);
-    cJSON *root = cJSON_CreateArray();
-    mdns_result_t * results = mdns_find_service("_https", "_tcp");
-    mdns_result_t * res = results;
-    while(res) {
-        cJSON *obj = cJSON_CreateObject();
-        cJSON_AddStringToObject(obj, "name", res->instance_name);
-        cJSON_AddStringToObject(obj, "host", res->hostname);
-        cJSON_AddNumberToObject(obj, "port", res->port); 
-        cJSON_AddItemToArray(root, obj);
-        res = res->next;
-    }
-    if (results != NULL) {
-        mdns_query_results_free(results);
-    }
-    return rest_JSON_send(req, root);
-}
-
-
-
-/******************************************************************
  *   GET handler for recent received packets (RX history)
  ******************************************************************/
 
@@ -586,8 +565,6 @@ void register_api_rest()
     REGISTER_GET("/api/info",        system_info_handler);
     REGISTER_OPTIONS("/api/info",    rest_options_handler);
     
-    REGISTER_GET("/api/trackers",     trackers_handler);
-    REGISTER_OPTIONS("/api/trackers", rest_options_handler);
     
     REGISTER_GET("/api/rx",          rxhist_handler);
     REGISTER_OPTIONS("/api/rx",      rest_options_handler);

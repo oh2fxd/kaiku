@@ -113,21 +113,6 @@ int do_scan(int argc, char** argv)
 }
 
 
-/********************************************************************************
- * Scan command handler
- ********************************************************************************/
-void test_mdns();
-int do_mdns(int argc, char** argv) 
-{
-    char buf[20];
-    for (int i=0; i<argc; i++) {
-        snprintf(buf, sizeof(buf), "_%s", argv[i]); 
-        mdns_result_t * res = mdns_find_service(buf, "_tcp");
-        mdns_print_results(res);
-        mdns_free_results(res);
-    }
-    return 0;
-}
 
 
 /********************************************************************************
@@ -240,7 +225,6 @@ int do_info(int argc, char** argv)
             char buf[40];
             printf("  Connected to: %s\n", (char*) wifi_getConnectedAp(buf));
             printf("    IP address: %s\n", ip4addr_ntoa((ip4_addr_t*) &ipinfo.ip) );
-            printf(" mDNS hostname: %s\n", mdns_hostname(buf));
         }
         uint8_t mac[6];
         ESP_ERROR_CHECK(esp_wifi_get_mac(WIFI_IF_STA, mac));
@@ -377,7 +361,6 @@ CMD_BOOL_SETTING  (_param_logmon,     "LOGMON.on",    false, &_param_logmon_hand
 
 void register_wifi()
 {
-    ADD_CMD("mdns",          &do_mdns,            "Scan for MDNS services", "<type>");  
     ADD_CMD("cert-new",      &do_newcert,         "Generate a new TLS certificate", NULL);
     ADD_CMD("cert-sign",     &do_signcert,        "Use CA to sign TLS certificate", NULL);
     ADD_CMD("cert-url",      &_param_certurl,     "URL for certificate signing (CA)", "<url>");

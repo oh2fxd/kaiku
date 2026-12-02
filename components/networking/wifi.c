@@ -136,7 +136,6 @@ static void wifi_event_handler(void* arg, esp_event_base_t ebase,
         status = "Connected";
         connected = true; 
         time_update(); 
-        mdns_start(ident);
     }
     else if (eid == WIFI_EVENT_STA_CONNECTED) {
         ESP_LOGD(TAG, "STA Connect event");

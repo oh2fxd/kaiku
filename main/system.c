@@ -792,14 +792,14 @@ static char* logtags[] = {
 #if defined(ARCTIC4_UHF)   
     "system", "main", "wifi", "wifix", "config", "httpd", "shell", "tracker",
     "esp-tls", "radio", "ui", "gps", "digi", "igate", "tcp-cli", "trackstore", 
-    "tracklog", "mbedtls", "rest", "adc", "httpd_txrx", "httpd_uri", "httpd_parse", "mdns", 
+    "tracklog", "mbedtls", "rest", "adc", "httpd_txrx", "httpd_uri", "httpd_parse", 
     "gptimer", "lora", "lora-aprs", "spi", "tcpserver", "monitor", "cert", "messaging"
 #define NLOGTAGS 32
 #else
     "system", "main", "wifi", "wifix", "config", "httpd", "shell", "tracker",
     "esp-tls", "radio", "ui", "afsk-rx", "hdlc-enc", "hdlc-dec", "gps", "digi", "igate",
     "tcp-cli", "trackstore", "tracklog", "mbedtls", "rest", "adc", "httpd_txrx", 
-    "httpd_uri", "httpd_parse", "mdns", "gptimer", "tcpserver", "monitor", "cert", "messaging"
+    "httpd_uri", "httpd_parse", "gptimer", "tcpserver", "monitor", "cert", "messaging"
 #define NLOGTAGS 32
 #endif
 };

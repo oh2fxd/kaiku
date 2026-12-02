@@ -475,7 +475,6 @@ static void status_screen5() {
     disp_writeText(0, LINE1, wifi_getStatus());
     disp_setBoldFont(false);
     disp_writeText(0, LINE2, wifi_getConnectedAp(buf));
-    disp_writeText(0, LINE3, mdns_hostname(buf)); 
 
     if (wifi_isConnected()) {
         disp_setBoldFont(true);

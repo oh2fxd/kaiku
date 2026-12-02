@@ -393,7 +393,9 @@ void igate_login(char* user, uint16_t pass, char* filter)
 {
     int n=0;
     char buf[128];
-    n = sprintf(buf, "user %s pass %d vers %s %s", user, pass, FW_VERS, VERSION_SSTRING);
+    /* aprs.fi renders the "vers" token as the station's Device string, so it
+     * carries the profile as well: "Kaiku-EE-OH2FXD 4.7-iGate". */
+    n = sprintf(buf, "user %s pass %d vers %s %s-iGate", user, pass, FW_VERS, VERSION_SSTRING);
     ESP_LOGD(TAG, "Login string: %s", buf);
     inet_write(buf, n);
   

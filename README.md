@@ -202,7 +202,7 @@ received: time, stations, digipeater path, payload and RSSI. It refreshes every
 authentication as the rest of the API.
 
 ## REST API and security
-A REST API is provided for external apps (typically). It mainly has methods for reading and updating settings. A strong authentication scheme based on SHA256 HMAC is used. A web-browser-based client is also under development and the tracker support CORS to allow clients have origins other than the tracker itself. The tracker supports mDNS which allows discovering trackers that are on the same LAN.
+A REST API is provided for external apps (typically). It mainly has methods for reading and updating settings. A strong authentication scheme based on SHA256 HMAC is used. A web-browser-based client is also under development and the tracker support CORS to allow clients have origins other than the tracker itself.
 
 The [web-client source code is here](https://github.com/Hamlabs/ArcticTracker-Webapp): It is contained in the tracker itself to allow configuration using the softAP mode. A smartphone app is under way. 
 
@@ -254,7 +254,7 @@ the board. `help` lists every command; the ones used most are:
 
 Working on the reference hardware: AFSK transmit and receive, smart beaconing,
 APRS-IS gating, the OLED status screen and splash screens, the web UI, battery
-and charging information, WiFi with mDNS, and firmware OTA.
+and charging information, WiFi, and firmware OTA.
 
 Not proven: AFSK reception over long distances (the decoder is upstream's work
 in progress, and squelch behaviour differs between SA868 modules), the exact

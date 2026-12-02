@@ -9,7 +9,6 @@
 #include "esp_wifi.h"
 #include "fbuf.h"
 #include "esp_netif.h"
-#include "mdns.h"
 
 
 #define AP_MAX_PASSWD_LEN 64
@@ -27,8 +26,6 @@ typedef struct _serverinfo ServerInfo_t;
 typedef struct sockaddr sockaddr_t;
 
 
-/* mdns functions */
-char* mdns_hostname(char*); 
 
 /* WIFI functions */
 bool   wifi_isEnabled(void);
@@ -88,13 +85,5 @@ int  inet_read(char* buf, int size);
 void inet_write(char* data, int len);
 bool inet_isConnected(void);
 int  http_post(char* uri, char* ctype, char* data, int dlen);
-
-/* mdns */
-mdns_result_t* mdns_find_service(const char * service_name, const char * proto);
-void mdns_print_results(mdns_result_t * results);
-void mdns_start(char* ident);
-
-#define mdns_free_results(results)    mdns_query_results_free(results)
-
 
 #endif

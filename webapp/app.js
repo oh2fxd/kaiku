@@ -63,7 +63,7 @@ function fieldHTML(f, data) {
     return '<label class="chk"><input type="checkbox" id="' + f.id + '"' +
       (val ? ' checked' : '') + '><span>' + esc(f.label) + '</span></label>';
   }
-  if (f.type === 'sel') {
+  if (f.type === 'sel' || f.type === 'boolsel') {
     const opts = (f.opts || []).map(o =>
       '<option value="' + esc(o[0]) + '"' + (String(val) === String(o[0]) ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('');
     return '<label class="f"><span>' + esc(f.label) + '</span><select id="' + f.id + '">' + opts + '</select></label>';
@@ -90,6 +90,7 @@ function formRead(desc, base) {
     if (f.type === 'bool') out[f.id] = el.checked ? 1 : 0;
     else if (f.type === 'num') out[f.id] = parseInt(el.value, 10) || 0;
     else if (f.type === 'coord') out[f.id] = parseFloat(el.value) || 0;
+    else if (f.type === 'boolsel') out[f.id] = el.value === '1' ? 1 : 0;
     else if (f.type === 'mhz') out[f.id] = Math.round((parseFloat(el.value) || 0) * 10000);
     else out[f.id] = el.value;
   }
@@ -122,12 +123,6 @@ async function withSave(desc, data, path, view, after) {
 /* views                                                               */
 /* ------------------------------------------------------------------ */
 
-/* mDNS discovery in /api/trackers can take a while; never let it hold up the
- * status page. */
-function withTimeout(p, ms) {
-  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-}
-
 async function viewStatus(v) {
   const [info, aprs] = await Promise.all([
     AT.get('/api/info'), AT.get('/api/aprs')
@@ -147,7 +142,6 @@ async function viewStatus(v) {
     ['Serial', info.serialno],
     ['Battery', batt + ' <span class="hint">' + esc(info.battstatus) + '</span>'],
     ['WiFi', info.ap + ' (' + info.ipaddr + ')'],
-    ['mDNS', 'https://' + String(info.mdns || '').replace(/\.local$/, '') + '.local/'],
     ['SoftAP', info.softap ? 'enabled' : 'off'],
     ['Heap', Math.round(info.heap / 1024) + ' kB free'],
     ['Flash', Math.round(info.flash / 1048576) + ' MB'],
@@ -156,22 +150,8 @@ async function viewStatus(v) {
   ].map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + r[1] + '</td></tr>').join('');
 
   v.innerHTML = '<div class="card"><table class="kv">' + rows + '</table></div>' +
-    '<h3>Trackers on this network</h3>' +
-    '<div id="trk"><p class="hint">Looking for devices&hellip;</p></div>' +
     '<div class="row"><button id="refresh">Refresh</button></div>';
   $('refresh').onclick = () => select('status');
-
-  try {
-    const trackers = await withTimeout(AT.get('/api/trackers'), 5000);
-    const others = (trackers || []).filter(t => t && t.host).map(t =>
-      '<li><a href="https://' + esc(t.host) + ':' + esc(t.port) + '/">' + esc(t.name) + '</a> ' +
-      '<span class="hint">' + esc(t.host) + ':' + esc(t.port) + '</span></li>').join('');
-    const box = $('trk');
-    if (box) box.innerHTML = others ? '<ul class="list">' + others + '</ul>' : '<p class="hint">None found (mDNS).</p>';
-  } catch (e) {
-    const box = $('trk');
-    if (box) box.innerHTML = '<p class="hint">Discovery timed out - other devices are not listed.</p>';
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -345,7 +325,9 @@ async function viewAprs(v) {
 }
 
 const IGATE_FIELDS = [
-  { id: 'igateOn', label: 'iGate on', type: 'bool' },
+  { id: 'igateOn', label: 'Profile', type: 'boolsel',
+    opts: [['0', 'Tracker'], ['1', 'iGate']],
+    hint: 'A box runs exactly one profile. Reboot to start the other one.' },
   { id: 'igtrackOn', label: 'Gate own reports', type: 'bool' },
   { id: 'server', label: 'Server', extra: 'autocapitalize="none"' },
   { id: 'port', label: 'Port', type: 'num' },

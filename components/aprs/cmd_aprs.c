@@ -264,9 +264,14 @@ void hdl_tracklog(bool on) {
         tracklog_off();
 }
 
+/* The two profiles are exclusive: a box is either an iGate or a tracker,
+ * never both and never neither. Enabling one disables the other. */
 void hdl_tracker(bool on) {
-    if (on) 
+    if (on) {
+        set_byte_param("IGATE.on", 0);
+        igate_activate(false);
         tracker_on();
+    }
     else
         tracker_off();
 }
@@ -276,7 +281,11 @@ void hdl_digipeater(bool on) {
 }
 
 void hdl_igate(bool on) {
-    igate_activate(on); 
+    if (on) {
+        set_byte_param("TRACKER.on", 0);
+        tracker_off();
+    }
+    igate_activate(on);
 }
 
 void hdl_trkpost(bool on) {

@@ -201,6 +201,31 @@ static void startup(void* arg)
     radio_init();  
 #endif
 //    time_init();
+    /* Exactly one profile must be active: never both, never neither. A
+     * configuration that lost its settings (or that has both flags set) is
+     * repaired here, before the tasks start. Prefer the iGate only when it
+     * actually has a server and a user configured. */
+    {
+        bool ig = GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON);
+        bool tr = GET_BOOL_PARAM("TRACKER.on", DFL_TRACKER_ON);
+        if (ig && tr) {
+            set_byte_param("TRACKER.on", 0);
+            ESP_LOGW("system", "Both profiles were enabled, keeping iGate");
+        }
+        else if (!ig && !tr) {
+            char srv[40] = "", usr[24] = "";
+            get_str_param("IGATE.HOST", srv, sizeof(srv), "");
+            get_str_param("IGATE.USER", usr, sizeof(usr), "");
+            if (*srv && *usr) {
+                set_byte_param("IGATE.on", 1);
+                ESP_LOGW("system", "No profile enabled, starting iGate (server configured)");
+            }
+            else {
+                set_byte_param("TRACKER.on", 1);
+                ESP_LOGW("system", "No profile enabled, starting tracker");
+            }
+        }
+    }
     gps_init(GPS_UART);
     /* Position source follows the role: the iGate uses only the static
      * position from the web UI (it never reports a GNSS fix), the tracker

@@ -10,8 +10,8 @@
 
 
 /* Version of software */
-#define VERSION_SSTRING "4.7"
-#define VERSION_STRING  "v4.7"
+#define VERSION_SSTRING "4.8"
+#define VERSION_STRING  "v4.8"
 
 
 #define FW_NAME "Kaiku"

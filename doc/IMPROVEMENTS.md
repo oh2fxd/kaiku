@@ -192,7 +192,7 @@ object, merges the form values and PUTs the whole object, because the firmware
 handlers overwrite every field they know about (missing JSON keys become `0`
 or an empty string).
 
-Status view also lists other Arctic Trackers found over mDNS and links to them.
+
 
 **Verified** against both boards: all four files return 200, every GET works,
 a `misc` GET→PUT round-trip leaves the configuration unchanged, and a wrong API
@@ -232,8 +232,7 @@ of this is in the firmware - the defaults are `NOCALL` and everything off.
 
 * `mycall <CALL>-10` (iGate) / `mycall <CALL>-9` (tracker), symbol `/-` (house)
   and `/>` (car), path `WIDE1-1`
-* WiFi via `wifi "<ssid>" "<pass>"`; mDNS follows the callsign
-  (`kaiku-<call>.local`)
+* WiFi via `wifi "<ssid>" "<pass>"`; the box is reached by IP address
 * `squelch 0` (see §2), `volume 1`, `reportbeep off`
 * iGate role: `igate on`, `rotate.aprs2.net:14580`, user `<CALL>`, the passcode
   derived from that callsign, filter `m/100`; digipeater off
@@ -568,3 +567,29 @@ as the protocol requires) and the over-the-air status packet now starts with
 `FW=Kaiku Enhanced Edition OH2FXD <version> / VBATT=...`, so APRS clients and
 aprs.fi show the fork and its maintainer instead of the original software name.
 Those two strings live in `main/defines.h` as `FW_IDENT` and `FW_VERS`.
+
+---
+
+## 25. mDNS removed
+
+*Upstream behaviour:* every box advertises `_https._tcp` with the instance name
+`Arctic Tracker` and a `arctic-<call>.local` hostname, and `/api/trackers`
+returns whatever else answers on the LAN; the web UI lists those peers.
+
+*Why removed (operator request):* two boxes on the same LAN collided, so avahi
+showed `Kaiku` and `Kaiku-2` with no way to tell which was which, and the
+discovery query blocked/derailed the status page. The device is reached by its
+IP address, which the web UI and `/api/info` already show.
+
+*Change:* `components/networking/mdns.c` deleted; `espressif/mdns` dependency
+dropped from `main/idf_component.yml` (and `dependencies.lock`); `mdns` removed
+from the component `REQUIRES`/`SRCS`; `mdns_start()` call removed from the
+WiFi got-IP handler; `/api/trackers` and its `trackers_handler` removed; the
+`mdns` field removed from `/api/info`; the Status tab no longer has the
+"Trackers on this network" list and `withTimeout()` went with it; the WiFi
+status screen (`gui_status.c`) and the shell `sysinfo` no longer print a
+hostname; the `mdns <type>` shell command is gone.
+
+*Effect:* the app binary shrank from `0x1c7cd0` to `0x1bdc60` (~164 kB, 13 %
+free in the 2 MB partition). The self-signed certificate still carries
+`kaiku-<call>.local` as its CN — it is only a label, nothing resolves it.
