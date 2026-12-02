@@ -261,10 +261,10 @@ static esp_err_t _download_to_partition(const char* url, const char* partition_l
 
 esp_err_t webapp_upgrade()
 {
-    char* url = malloc(80);
+    char* url = malloc(256);
     if (!url) return ESP_ERR_NO_MEM;
 
-    get_str_param("FW.WEBAPP.URL", url, 79, DFL_FW_WEBAPP_URL);
+    get_str_param("FW.WEBAPP.URL", url, 255, DFL_FW_WEBAPP_URL);
     if (strlen(url) < 8) {
         ESP_LOGI(TAG, "Webapp upgrade: FW.WEBAPP.URL not set, skipping");
         free(url);
@@ -315,14 +315,14 @@ esp_err_t firmware_upgrade()
     beeps("..-. .--");
     sleepMs(500);
     
-    char* fwurl = malloc(80);
+    char* fwurl = malloc(256);
     char* fwcert = malloc(BBUF_SIZE+1);
     if (fwurl==NULL || fwcert==NULL) {
         ESP_LOGW(TAG, "Cannot allocate buffer for certificate or url");
         return ESP_FAIL;
     }
     
-    get_str_param("FW.URL", fwurl, 79, DFL_FW_URL);
+    get_str_param("FW.URL", fwurl, 255, DFL_FW_URL);
     get_str_param("FW.CERT", fwcert, BBUF_SIZE, NULL);
     ESP_LOGI(TAG, "Fw upgrade: URL=%s", fwurl);
 
@@ -334,7 +334,10 @@ esp_err_t firmware_upgrade()
         .cert_pem = fwcert,
         .event_handler = _http_event_handler,
         .keep_alive_enable = true,
-        .skip_cert_common_name_check = false
+        .skip_cert_common_name_check = false,
+        /* GitHub release assets answer 302 to a CDN host. */
+        .max_redirection_count = 5,
+        .timeout_ms = 20000
     };   
     esp_https_ota_config_t ota_config = {
         .http_config = &config,

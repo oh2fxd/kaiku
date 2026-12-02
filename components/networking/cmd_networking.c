@@ -360,8 +360,8 @@ CMD_STR_SETTING   (_param_apiorig,    "API.ORIGINS",  64,  DFL_API_ORIGINS, NULL
 CMD_STR_SETTING   (_param_ap_auth,    "SOFTAP.AUTH",  64,  DFL_SOFTAP_PASSWD, NULL);
 CMD_STR_SETTING   (_param_ap_ip,      "SOFTAP.IP",    17,  DFL_SOFTAP_IP, REGEX_IPADDR);
 CMD_STR_SETTING   (_param_certurl,    "CERT.URL",     64,  "", NULL);
-CMD_STR_SETTING   (_param_fwurl,      "FW.URL",       64,  "", NULL);
-CMD_STR_SETTING   (_param_fwwebappurl,"FW.WEBAPP.URL",64,  "", NULL);
+CMD_STR_SETTING   (_param_fwurl,      "FW.URL",       256, "", NULL);
+CMD_STR_SETTING   (_param_fwwebappurl,"FW.WEBAPP.URL",256,"", NULL);
 CMD_STR_SETTING   (_param_fwcert,     "FW.CERT",      BBUF_SIZE, "", NULL);
 CMD_U16_SETTING   (_param_netmon_port,"NETMON.PORT",  DFL_NETMON_PORT, 0, (uint16_t) 65536);
 CMD_BOOL_SETTING  (_param_netmon,     "NETMON.on",    false, &_param_netmon_handler);

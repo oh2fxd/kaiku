@@ -439,7 +439,7 @@ static esp_err_t wifi_put_handler(httpd_req_t *req)
 
 static esp_err_t misc_get_handler(httpd_req_t *req)
 {
-    char buf[128];
+    char buf[256];
     rest_cors_enable(req); 
     httpd_resp_set_type(req, "application/json");
     CHECK_AUTH(req);
@@ -453,10 +453,10 @@ static esp_err_t misc_get_handler(httpd_req_t *req)
     get_str_param("TRKLOG.URL", buf, 64, DFL_TRKLOG_URL);
     cJSON_AddStringToObject(root, "url", buf);
 
-    get_str_param("FW.URL", buf, 64, "");
+    get_str_param("FW.URL", buf, 256, "");
     cJSON_AddStringToObject(root, "fwurl", buf);
     
-    get_str_param("FW.WEBAPP.URL", buf, 64, "");
+    get_str_param("FW.WEBAPP.URL", buf, 256, "");
     cJSON_AddStringToObject(root, "fwwurl", buf);
     
     return rest_JSON_send(req, root);
