@@ -3,3 +3,7 @@ managed_components
 *.old
 *.obj
 *.zip
+
+# Build products and machine-specific SDK configuration
+sdkconfig
+sdkconfig.old
