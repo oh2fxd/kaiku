@@ -375,7 +375,8 @@ const IGATE_FIELDS = [
   { id: 'port', label: 'Port', type: 'num' },
   { id: 'user', label: 'APRS-IS user', extra: 'autocapitalize="characters"' },
   { id: 'passcode', label: 'Passcode', type: 'num' },
-  { id: 'filter', label: 'Filter', extra: 'autocapitalize="none"' }
+  { id: 'filter', label: 'Filter', extra: 'autocapitalize="none"' },
+  { id: 'igateBeacon', label: 'Own position to APRS-IS (min, 0 = off)', type: 'num' }
 ];
 
 /* APRS-IS passcode: the standard hash of the base callsign (no SSID),

@@ -14,6 +14,10 @@ void tracker_init(FBQ* q);
 void tracker_addObject(void);
 void tracker_clearObjects(void);
 
+/* Build the iGate's own position report for APRS-IS only (TCPIP* path).
+   Returns the length of the TNC2 string, or 0 when there is no position. */
+int igate_beacon_frame(char* buf, size_t bufsize);
+
 void send_extra_report(FBUF*, posdata_t*, char, char);
 
 /* Tracklogger.c */

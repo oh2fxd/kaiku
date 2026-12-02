@@ -117,6 +117,51 @@ static void igate_radio(void* arg)
 
 
 /*******************************************
+ * Own position to APRS-IS
+ *
+ * Every IGATE.BEACON minutes the iGate uploads its configured static
+ * position straight to the APRS-IS connection. Nothing is transmitted on
+ * the radio: the frame carries the TCPIP* path, and the radio stays free
+ * for receiving. 0 disables it.
+ *******************************************/
+
+#define STACK_IGATE_BEACON  3072
+static bool _beacon_started = false;
+
+static void igate_beacon(void* arg)
+{
+    (void) arg;
+    uint32_t elapsed = 0;
+    for (;;) {
+        sleepMs(60000);
+        if (!_igate_on) {
+            elapsed = 0;
+            continue;
+        }
+        uint16_t period = get_u16_param("IGATE.BEACON", DFL_IGATE_BEACON);
+        if (!_igate_run || period == 0) {
+            elapsed = 0;
+            continue;
+        }
+        if (++elapsed < period)
+            continue;
+        elapsed = 0;
+
+        char line[FRAME_LEN];
+        int n = igate_beacon_frame(line, sizeof(line) - 3);
+        if (n <= 0) {
+            ESP_LOGD(TAG, "No position to upload");
+            continue;
+        }
+        line[n] = '\r';
+        line[n + 1] = '\n';
+        inet_write(line, n + 2);
+        ESP_LOGI(TAG, "Own position uploaded to APRS-IS");
+    }
+}
+
+
+/*******************************************
  * Igate main thread. 
  *  connect to aprs-is server
  *  listen for incoming data from server.
@@ -158,6 +203,12 @@ static void igate_main(void* arg)
             pass = get_u16_param("IGATE.PASS", 0);
             get_str_param("IGATE.FILTER", filter, CRED_LENGTH, DFL_IGATE_FILTER);      
             igate_login(uname, pass, filter);
+
+            if (!_beacon_started) {
+                _beacon_started = true;
+                xTaskCreatePinnedToCore(&igate_beacon, "Igate Beacon",
+                    STACK_IGATE_BEACON, NULL, NORMALPRIO, NULL, CORE_IGATE);
+            }
 
             /* Start child thread to listen for frames from radio or tracker */
             xTaskCreatePinnedToCore(&igate_radio, "Igate Radio", 

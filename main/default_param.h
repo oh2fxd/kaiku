@@ -11,6 +11,7 @@
 #define DFL_IGATE_HOST    "aprs.no"
 #define DFL_IGATE_USER    "NOCALL"
 #define DFL_IGATE_FILTER  "m/10"
+#define DFL_IGATE_BEACON  30      /* minutes between own position uploads */
 #define DFL_TIMEZONE      ""
 #define DFL_FW_URL        ""
 #define DFL_FW_WEBAPP_URL ""

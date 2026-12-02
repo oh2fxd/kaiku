@@ -264,6 +264,7 @@ static esp_err_t digi_get_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "sar", GET_BOOL_PARAM("DIGI.SAR.on", DFL_DIGI_SAR_ON));
     cJSON_AddBoolToObject(root, "igateOn", GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON));
     cJSON_AddBoolToObject(root, "igtrackOn", GET_BOOL_PARAM("IGATE.TRACK.on", DFL_IGATE_TRACK_ON));
+    cJSON_AddNumberToObject(root, "igateBeacon", get_u16_param("IGATE.BEACON", DFL_IGATE_BEACON));
     cJSON_AddNumberToObject(root, "port", get_u16_param("IGATE.PORT", DFL_IGATE_PORT));
     cJSON_AddNumberToObject(root, "passcode", get_u16_param("IGATE.PASS", 0));
      
@@ -311,6 +312,7 @@ static esp_err_t digi_put_handler(httpd_req_t *req)
 #endif
     bool igtrackOn = JSON_BOOL(root, "igtrackOn");
     set_byte_param("IGATE.TRACK.on", igtrackOn);
+    set_u16_param("IGATE.BEACON", JSON_U16(root, "igateBeacon"));
     
     bool digiOn = JSON_BOOL(root, "digiOn");
     set_byte_param("DIGIPEATER.on", digiOn);

@@ -658,6 +658,46 @@ static void send_pos_report(FBUF* packet, posdata_t* pos,
 
 
 /**********************************************************************
+ * Build the iGate's own position report for APRS-IS.
+ *
+ * Unlike report_station_position() this never goes to the radio: the
+ * header is built with the TCPIP* path (send_header(packet, true)) and the
+ * caller writes the line straight to the APRS-IS connection. Used by the
+ * iGate when IGATE.BEACON minutes have passed, so the station has a
+ * location on the map without transmitting anything on RF.
+ **********************************************************************/
+
+int igate_beacon_frame(char* buf, size_t bufsize)
+{
+    posdata_t* pos = gps_get_pos();
+    if (pos == NULL || (pos->latitude == 0 && pos->longitude == 0))
+        return 0;
+
+    char sym[3];
+    get_str_param("SYMBOL", sym, 3, DFL_SYMBOL);
+
+    FBUF packet;
+    fbuf_new(&packet, SRC_TRACKER);
+    send_header(&packet, true);              /* path: TCPIP* */
+    fbuf_putChar(&packet, '!');
+    send_pos_report(&packet, pos, sym[1], sym[0],
+                    GET_BOOL_PARAM("COMPRESS.on", DFL_COMPRESS_ON), false);
+
+    char comment[40];
+    get_str_param("REP.COMMENT", comment, 40, DFL_REP_COMMENT);
+    if (*comment != '\0') {
+        fbuf_putChar(&packet, ' ');
+        fbuf_putstr(&packet, comment);
+    }
+
+    int n = ax25_frame2str(buf, bufsize, &packet);
+    fbuf_release(&packet);
+    return (n > 0 && (size_t)n < bufsize) ? n : 0;
+}
+
+
+
+/**********************************************************************
  * Add an EXTRA position report to a packet
  **********************************************************************/
 

@@ -331,6 +331,7 @@ CMD_U16_SETTING  (_param_statustime, "STATUSTIME",   DFL_STATUSTIME,  1, 3600);
 CMD_BYTE_SETTING (_param_repeat,     "REPEAT",       DFL_REPEAT,      0, 4,   NULL);
 CMD_U16_SETTING  (_param_turnlimit,  "TURNLIMIT",    DFL_TURNLIMIT,   0, 360);
 CMD_U16_SETTING  (_param_igate_port, "IGATE.PORT",   DFL_IGATE_PORT,  1, 65535);
+CMD_U16_SETTING  (_param_igate_beacon, "IGATE.BEACON", DFL_IGATE_BEACON, 0, 1440);
 CMD_U16_SETTING  (_param_igate_pass, "IGATE.PASS",   0,               0, 65535);
 
 CMD_BOOL_SETTING (_param_crypto_on,  "CRYPTO.on",      DFL_CRYPTO_ON,      hdl_crypto);
@@ -421,6 +422,7 @@ void register_aprs()
     ADD_CMD("igate-user", &_param_igate_user,  "Igate server user",  "[<callsign>]");
     ADD_CMD("igate-pass", &_param_igate_pass,  "Igate server passcode",  "[<code>]");
     ADD_CMD("igate-filter", &_param_igate_filt, "Igate server filter", "[<filter>]");
+    ADD_CMD("igate-beacon", &_param_igate_beacon, "Own position to APRS-IS, minutes (0=off)", "[<minutes>]");
     ADD_CMD("tracklog",   &_param_tracklog_on, "Track logging", "[on|off]"); 
     ADD_CMD("trklog-post",&_param_trkpost_on,  "Track log automatic post to server", "[on|off]");
     ADD_CMD("radio",      &_param_radio_on,    "Radio module power", "[on|off]");
