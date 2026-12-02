@@ -1,10 +1,65 @@
-![Arctic Tracker and LilyGo T-TWR](trackers.jpg)
-# ArcticTracker-ESP32
+![Kaiku on LilyGo T-TWR](trackers.jpg)
+# Kaiku (ESP32-S3)
 
-*Arctic Tracker* is an APRS tracker platform based on the ESP32-S3 microcontroller module, a GNSS (GPS), a display and a 
-VHF or UHF transceiver module. Hardware prototypes were created initially as experimental prototypes to show how we can build a 
-tracker using affordable modules. The Arctic Tracker is also a IoT device capable of using WIFI and the internet when this 
-is available: For easy configuration, for pushing APRS data, etc. It can also function as a igate or digipeater. 
+**Kaiku** is this fork's name for an APRS platform built on the ESP32-S3, a
+GNSS receiver, a small display and a VHF/UHF radio module. The same firmware
+runs in one of three **profiles** - `iGate`, `Tracker` or digipeater - and can
+use WiFi and the internet when available.
+
+"Kaiku" is Finnish for *echo*: a beacon is your position echoing outward, and
+the digipeaters echo it further. It is not a place, a region or a role - the
+profile decides what the device does.
+
+## Building and first start
+
+```sh
+. ~/esp/esp-idf-5.5/export.sh       # ESP-IDF 5.5.x
+idf.py set-target esp32s3          # already set in sdkconfig.defaults
+idf.py build
+idf.py -p /dev/ttyACM0 flash
+```
+
+The firmware starts with **no station configured**: the default callsign is
+`NOCALL`, the iGate and the tracker profile are off, there is no WiFi network
+and no APRS-IS login. Everything is set after the first boot, either from the
+serial shell (the console starts when a host is attached before power-up) or
+from the web UI:
+
+```sh
+mycall N0CALL-9        # your callsign and SSID
+pos 60.1700 25.0000    # static position for the iGate profile
+wifi "SSID" "password" # join a network
+aprs-pass <passcode>   # your APRS-IS passcode (calculated in the web UI)
+igate on              # iGate profile
+tracker on            # tracker profile
+```
+
+The API key defaults to `123456789` (upstream behaviour) and every REST call
+except `/api/trackers` needs it; change it on the **WiFi** tab. The APRS-IS
+passcode is derived from your callsign and can be filled in automatically in
+the iGate tab.
+
+## Licence
+
+GNU GPL v3, the same licence as upstream - see `LICENSE`. Because this is a
+derivative work, it stays under the GPL; if you distribute a binary you must
+make the source available under the same terms.
+
+## Credits and lineage
+
+This project is a fork of **[Arctic Tracker](https://github.com/Hamlabs/ArcticTracker-ESP32)**
+by **Øyvind Hanssen, LA7ECA** (Hamlabs), used under the GNU GPL v3. The
+hardware designs, the firmware architecture, the Arduino-era ESP32APRS work and
+the original name belong to him - all credit for the foundation is his. See
+also the [Polaric Server project](https://github.com/PolaricServer).
+
+The name was changed to "Kaiku" so this fork is not confused with upstream,
+while keeping its northern lineage visible in the documentation. Files keep
+their original copyright headers, and the HTTP authentication scheme is still
+called `Arctic-Hmac` on the wire so clients written for upstream keep working.
+
+What this fork changed, and why, is listed in
+[`doc/IMPROVEMENTS.md`](doc/IMPROVEMENTS.md).
 
 See also the [Polaric Server project](https://github.com/PolaricServer). 
 
@@ -36,16 +91,80 @@ Many features are fairly complete now. The following features are implemented:
 * Add highly compressed earlier position reports to packets. This can improve trails significantly.
   See [how this is done here](http://idl.iscram.org/files/oyvindhanssen/2021/2350_OyvindHanssen2021.pdf). 
 * Digipeater and igate. 
+* TX and RX splash screens on the display, and an RX history in the web UI.
+* A small built-in web UI (plain HTML/JS, ~20 kB) served from the device.
 * Automatic management and information on battery and charging.
 * Track logging. Store positions in flash memory e.g. every 5 seconds and upload to a REST
   API on a *Polaric Server* when network is available. Can improve trails on maps significantly.
 * LoRa APRS (on supported hardware)
 * Firmware upgrades over the air (OTA)
 
+## The OLED display
+
+The 128x64 display rotates through a set of status screens. The first one shows
+frequency and digipeater path, the callsign, the IP address and the role:
+
+```
+APRS   g d F c             4.12V  [battery]
+144.800 MHz                WIDE1-1
+
+           N0CALL-10
+
+192.168.1.20                 iGate
+```
+
+The small letters and the big `F` in the top row are indicators. Only the ones
+that are active are drawn:
+
+| flag | meaning |
+|------|---------|
+| `g`  | WiFi is connected **and** the APRS-IS iGate is enabled |
+| `d`  | digipeater is enabled |
+| `F`  | the GNSS has a fix. A stored/static position does **not** light it |
+| `c`  | payload encryption is enabled (a crypto key is set) |
+
+The battery symbol sits at the top right with the voltage to its left. It shows
+three level bars, or a bolt drawn inside the battery while charging; the level
+stays visible as a bar along the bottom. The panel dims after 2 minutes and
+turns off after 4 more; any button press wakes it. A packet that is sent or
+received also wakes it for the splash, and if the panel had been off it is
+switched off again as soon as the splash ends, so a busy channel does not keep
+the display lit.
+
+### TX and RX splash screens
+
+A frame that is sent or received briefly takes over the display, then the
+rotating screens resume:
+
+* **TX**, about 1.8 s: nothing but `TX` in the large bold font with three
+  radio waves on each side, centred.
+* **RX**, 5 s: two centred lines and nothing else - the heard station's
+  callsign in the large bold font, and under it the distance and the compass
+  direction to it as text (`12.4km NE`). No APRS symbol, no compass graphic,
+  no path, no payload, no RSSI. The second line needs the device's own
+  position and is omitted without one.
+
+The splash gives way to the incoming-message popup, which always wins.
+
+### RX history in the web UI
+
+The **iGate** tab fills in the APRS-IS passcode from the user callsign (the
+standard 15-bit hash, SSID ignored), so it does not have to be looked up by
+hand. The field remains editable.
+
+The **RX** tab of the built-in web UI lists the last 16 frames that were
+received: time, stations, digipeater path, payload and RSSI. It refreshes every
+5 seconds. The data comes from `GET /api/rx`, which uses the same HMAC
+authentication as the rest of the API.
+
 ## REST API and security
 A REST API is provided for external apps (typically). It mainly has methods for reading and updating settings. A strong authentication scheme based on SHA256 HMAC is used. A web-browser-based client is also under development and the tracker support CORS to allow clients have origins other than the tracker itself. The tracker supports mDNS which allows discovering trackers that are on the same LAN.
 
 The [web-client source code is here](https://github.com/Hamlabs/ArcticTracker-Webapp): It is contained in the tracker itself to allow configuration using the softAP mode. A smartphone app is under way. 
+
+This tree ships its own small web app in `webapp/` instead of that one. It is plain HTML, CSS and Javascript with no framework and no build step (about 20 kB), it deliberately leaves out the digipeater and the OTA/track-log settings (those remain in the shell), it covers Status, RX, Tracker, iGate and WiFi, and `idf.py build` packs it into the *webapp* partition, so `idf.py flash` updates firmware and UI together. The upstream Hamlabs client still works against the same REST API.
+
+The API is protected by an HMAC key that is stored on the device in `API.KEY`. It can be set from the command shell (`apikey ...`) or from the **WiFi** tab of the web UI. The factory default is `123456789`, which is fine on a trusted LAN; set your own before exposing the tracker beyond it.
 
 The webserver uses HTTPS (SSL/TLS) with a self-signed certificate. This means that you will need to accept an exception for this certificate in the browser the first time you access the tracker. The certificate is automatically generated by the firmware and based on elliptic curves which is more secure and more efficient. It contains the device's id, callsign and a **.local** domain name. It is self-signed by default, but the tracker may also be able to use a REST API to have it signed by a CA. This is still a bit experimental. See [Polaric-CertAuth](https://github.com/PolaricServer/Polaric-Certauth).
 
