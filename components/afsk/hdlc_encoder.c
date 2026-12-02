@@ -13,6 +13,7 @@
 #include "config.h"
 #include "ax25.h"
 #include "ui.h"
+#include "gui.h"
 #include "pmu.h"
 
 #define TAG "hdlc-enc"
@@ -143,6 +144,13 @@ static void hdlc_txencoder (void* arg)
 #if DEVICE == ARCTIC4
       pmu_disableShutdown(true);
 #endif
+      /* Show what is about to go out. Safe to consume the buffer here:
+       * hdlc_encode_frames() rewinds it before reading. */
+      {
+         char txt[120];
+         ax25_frame2str(txt, sizeof(txt), &buffer);
+         splash_tx(txt);
+      }
       hdlc_encode_frames();
       hdlc_idle = true; 
       SIGNAL_IDLE;

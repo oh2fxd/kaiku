@@ -1,10 +1,11 @@
- /* 
+ /*
   * Graphical user interface using a LCD or OLED display. 
   * Routines for drawing text, lines and cicles on screen. 
   * Menu and status screens. 
   * By LA7ECA, ohanssen@acm.org
   */
 
+#include <stdint.h>
 
 #if DISPLAY_TYPE == 0
 // Nokia display. Not supported anymore
@@ -57,6 +58,9 @@
  void disp_circle(int xm, int ym, int r);
  void disp_box(int x, int y, int width, int height, bool fill);
  void disp_battery(int x, int y, int lvl);
+ void disp_batt(int x, int y, int lvl, bool charging);
+ void disp_charge(int x, int y);
+ int  disp_textWidth(const char* strp);
  void disp_flag(int x, int y, char *sign, bool on);
  void disp_label(int x, int y, char* lbl);
  void disp_frame(int height); 
@@ -64,6 +68,7 @@
  bool disp_popupActive();
  void disp_sleepmode(bool);
  bool disp_isDimmed();
+ bool disp_isAsleep();
  void disp_init();
  void disp_setBoldFont(bool on);
  void disp_setHighFont(bool on, bool xspace);
@@ -87,6 +92,19 @@
  bool msg_is_active();
  void msg_deactivate();
  
+ /* TX/RX splash and received-packet history (gui_splash.c) */
+ #define RX_HIST_MAX 16
+ typedef struct {
+    int64_t t;            /* time of reception */
+    int     rssi;
+    char    frame[96];    /* TNC2 form: SRC>DST[,DIGI*]:payload */
+ } rx_rec_t;
+ void splash_init(void);
+ void splash_tx(const char* tnc2);
+ void splash_rx(const char* tnc2, int rssi);
+ bool splash_active(void);
+ int  rxhist_get(rx_rec_t* out, int max);
+
  void status_init();
  void status_show(void);
  void status_next(void);

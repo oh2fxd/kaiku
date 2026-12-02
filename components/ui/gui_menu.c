@@ -208,7 +208,7 @@ static void gui_thread (void* arg)
             mcount++;
         }
     
-        if (!menu_is_active() && !msg_is_active() && !disp_popupActive())
+        if (!menu_is_active() && !msg_is_active() && !disp_popupActive() && !splash_active())
             status_show();
     }
 }
@@ -271,22 +271,26 @@ void gui_fwsuccess()
 void gui_welcome() 
 {
   disp_clear();
+  bool isigate = GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON);
+  const char* role = isigate ? "iGate" : "Tracker";
   
 #if DISPLAY_HEIGHT >= 64
-  disp_circle(60,30,10);
-  disp_line(60,4,60,56);
-  disp_line(35,30,84,30);
-  disp_setBoldFont(true); 
-  disp_writeText(6,12,"Arctic");
-  disp_writeText(70,42, "Tracker");
-  disp_setBoldFont(false);
+  {
+    /* Single centred line: bold font is 7 px per character */
+    char line[24];
+    sprintf(line, "Kaiku %s", role);
+    disp_setBoldFont(true);
+    disp_writeText((DISPLAY_WIDTH - (int)strlen(line)*7) / 2, 28, line);
+    disp_setBoldFont(false);
+  }
+
 #else
   disp_circle(60,16,10);
   disp_line(60,0,60,32);
   disp_line(35,16,84,16);
   disp_setBoldFont(true); 
-  disp_writeText(3,5, "Arctic");
-  disp_writeText(74,21, "Tracker");
+  disp_writeText(3,5, "Kaiku");
+  disp_writeText(74,21, role);
   disp_setBoldFont(false);
 #endif
   

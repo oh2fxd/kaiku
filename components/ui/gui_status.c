@@ -39,7 +39,7 @@
 #include "encryption.c"
 
 
-#define NSCREENS 10
+#define NSCREENS 9
 
 #if DISPLAY_HEIGHT >= 64
 
@@ -64,6 +64,17 @@
 #define LINE4 33
 #define LINE5 43
 
+#endif
+
+/* Status screen 1 layout: info above, callsign centred below */
+#if DISPLAY_HEIGHT >= 64
+#define S1_FREQ  13
+#define S1_CALL  24
+#define S1_BOT   52
+#else
+#define S1_FREQ  LINE1
+#define S1_CALL  LINE2
+#define S1_BOT   LINE5
 #endif
 
 mutex_t gui_mutex;
@@ -98,25 +109,23 @@ void status_show() {
     mutex_lock(gui_mutex);  
     gui_setPause(1000); 
     switch (current) {
-        case 0:  gui_welcome();
+        case 0:  status_screen1(); 
                  break;
-        case 1:  status_screen1(); 
-                 break;
-        case 2:  status_screen2(); 
+        case 1:  status_screen2(); 
                  break;       
-        case 3:  status_screen3(); 
+        case 2:  status_screen3(); 
                  break;        
-	    case 4:  status_screen4(); 
+        case 3:  status_screen4(); 
                  break;    	
-        case 5:  status_screen5(); 
+        case 4:  status_screen5(); 
                  break;  
-        case 6:  status_screen6(); 
+        case 5:  status_screen6(); 
                  break;  
-        case 7:  status_screen7(); 
+        case 6:  status_screen7(); 
                  break;       
-        case 8:  status_screen8(); 
+        case 7:  status_screen8(); 
                  break;  
-        case 9:  status_screen9(); 
+        case 8:  status_screen9(); 
                  break;  
     }
     mutex_unlock(gui_mutex);
@@ -147,25 +156,47 @@ void status_prev() {
 static void status_heading(char* label) {
 #if DISPLAY_HEIGHT >= 64
     disp_label(0,0, label);
-    disp_flag(32,0, "i", wifi_isConnected() );
-    disp_flag(44,0, "g", wifi_isConnected() && GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON)); 
-    disp_flag(56,0, "d", GET_BOOL_PARAM("DIGIPEATER.on", DFL_DIGIPEATER_ON));
-    disp_flag(68,0, "p", pmu_isVbusIn() );
-    disp_flag(80,0, "F", gps_is_fixed());
-    disp_flag(92,0, "c", sec_isEncrypted());
-#endif
-    
+    disp_flag(28,0, "g", wifi_isConnected() && GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON)); 
+    disp_flag(40,0, "d", GET_BOOL_PARAM("DIGIPEATER.on", DFL_DIGIPEATER_ON));
+    disp_flag(52,0, "F", gps_is_fixed());
+    disp_flag(64,0, "c", sec_isEncrypted());
+
+    /* Battery state on the right hand side of the heading:
+       voltage as text, then the icon. While charging the icon
+       shows a bolt instead of the positive terminal, so the
+       charge level stays visible. */
+    bool charging = batt_charge() || batt_chgComplete() || pmu_isVbusIn();
+    int16_t mv = batt_voltage();
+    char vb[12];
+    if (mv > 0) {
+        sprintf(vb, "%1.2fV", (double) mv / 1000.0);
+        disp_writeText(104 - disp_textWidth(vb), 1, vb);
+    }
     uint16_t batt = batt_percent();
-    uint8_t bi; 
-    if (batt > 80 -5)      bi = 4;
-    else if (batt > 60 -5) bi = 3; 
-    else if (batt > 40 -5) bi = 2;  
-    else if (batt > 20 -5) bi = 1;  // Low
-    else bi = 0;
-        
-    disp_battery(110,2,bi);
-#if DISPLAY_HEIGHT >= 64
+    int lvl;
+    if (batt > 100)      lvl = 0;   /* unknown */
+    else if (batt > 80)  lvl = 3;
+    else if (batt > 55)  lvl = 2;
+    else if (batt > 30)  lvl = 1;
+    else                 lvl = 0;
+    disp_batt(107, 1, lvl, charging);
+
     disp_hLine(0,10,106);
+#else
+    disp_label(0,0, label);
+    if (batt_charge() || batt_chgComplete() || pmu_isVbusIn()) {
+        disp_charge(DISPLAY_WIDTH - 18, 1);
+    }
+    else {
+        uint16_t batt = batt_percent();
+        uint8_t bi; 
+        if (batt > 80 -5)      bi = 4;
+        else if (batt > 60 -5) bi = 3; 
+        else if (batt > 40 -5) bi = 2;  
+        else if (batt > 20 -5) bi = 1;  // Low
+        else bi = 0;
+        disp_battery(DISPLAY_WIDTH - 18, 2, bi);
+    }
 #endif
 }
 
@@ -177,16 +208,16 @@ static void status_heading(char* label) {
   
 static void status_screen1() {
     char call[10]; 
+    char path[70];
+    char net[24];
+    addr_t digis[7];
 
     disp_clear();
     status_heading("APRS");
 
     get_str_param("MYCALL", call, 10, DFL_MYCALL);
-    disp_setBoldFont(true);
-    disp_setHighFont(true, false);
-    disp_writeText(0, LINE1, call);
-    disp_setHighFont(false, false);
-        
+
+    /* 1. Frequency, path right aligned on the same line */
 #if defined(ARCTIC4_UHF)
     int32_t f = get_i32_param("FREQ", DFL_FREQ);
     sprintf(buf, "%03ld.%03ld MHz%c", f/1000000, (f/1000)%1000, '\0');
@@ -194,23 +225,42 @@ static void status_screen1() {
     int32_t f = get_i32_param("TXFREQ", DFL_TXFREQ);
     sprintf(buf, "%03ld.%03ld MHz%c", f/10000, (f/10)%1000, '\0');
 #endif
-    disp_writeText(0, LINE3, buf);
+    disp_writeText(0, S1_FREQ, buf);
+
+    get_str_param("DIGIPATH", path, 70, DFL_DIGIPATH);
+    uint8_t ndigis = str2digis(digis, path);
+    digis2str(path, ndigis, digis, (ndigis>2));
+    int px = DISPLAY_WIDTH - disp_textWidth(path);
+    int minx = disp_textWidth(buf) + 6;
+    disp_writeText(px < minx ? minx : px, S1_FREQ, path);
+
+    /* 2. Callsign, centred, highest font */
+    disp_setBoldFont(true);
+    disp_setHighFont(true, false);
+    int cx = (DISPLAY_WIDTH - disp_textWidth(call)) / 2;
+    disp_writeText(cx < 0 ? 0 : cx, S1_CALL, call);
+    disp_setHighFont(false, false);
     disp_setBoldFont(false);
-        
-    /* Get and convert digipeater path */
-    addr_t digis[7];
-    char buf[70];
-    get_str_param("DIGIPATH", buf, 70, DFL_DIGIPATH);
-    uint8_t ndigis = str2digis(digis, buf);
-    digis2str(buf, ndigis, digis, (ndigis>2));
-    disp_writeText(0, LINE4, buf);  
+
+    /* 3. Bottom row: network address left, role right */
+    if (wifi_isConnected()) {
+        wifi_getIpAddr(net);
+    }
+    else if (wifi_softAp_isEnabled()) {
+        char apip[20];
+        wifi_getApIp(apip);
+        sprintf(net, "AP %s", apip);
+    }
+    else {
+        strcpy(net, "no net");
+    }
+    disp_writeText(0, S1_BOT, net);
+
+    const char* role = GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON) ? "iGate" : "Tracker";
+    int rx = DISPLAY_WIDTH - disp_textWidth(role);
+    int minx2 = disp_textWidth(net) + 6;
+    disp_writeText(rx < minx2 ? minx2 : rx, S1_BOT, role);
     
-    /* Number of pos reports */
-    if (sec_isEncrypted())
-        sprintf(buf, "Rprts: %ld - Encrypt", tracker_posReports());
-    else
-        sprintf(buf, "Pos reports: %ld", tracker_posReports());
-    disp_writeText(0, LINE5, buf); 
     disp_flush();
 }
 

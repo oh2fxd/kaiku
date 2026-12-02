@@ -529,6 +529,10 @@ void disp_sleepmode(bool on) {
 bool disp_isDimmed() {
     return _dimmed;
 }
+
+bool disp_isAsleep() {
+    return _sleepmode;
+}
    
 /********************************************************
  * Synchronise buffer to physical screen
@@ -718,6 +722,83 @@ void disp_battery(int x, int y, int lvl)
     if (lvl >= 4) disp_box(x+11,y+2,2,5, true);
     disp_vLine(x+14,y+2,5);
     disp_vLine(x+15,y+2,5);
+}
+
+
+
+/********************************************************
+ * Battery indicator with a charging bolt.
+ *  lvl 0..3 fills the body; while charging the bolt
+ *  replaces the positive terminal, so the charge level
+ *  and the charging state are visible at the same time.
+ ********************************************************/
+
+void disp_batt(int x, int y, int lvl, bool charging)
+{
+    disp_vLine(x, y, 9);
+    disp_vLine(x+12, y, 9);
+    disp_hLine(x, y, 13);
+    disp_hLine(x, y+8, 13);
+    disp_vLine(x+13, y+2, 5);
+    disp_vLine(x+14, y+2, 5);
+
+    if (charging) {
+        /* Bolt inside the body, charge level as a bar at the bottom */
+        if (lvl > 0) disp_hLine(x+2, y+7, 2 + lvl*2);
+        disp_line(x+7, y+1, x+4, y+4);
+        disp_line(x+4, y+4, x+6, y+4);
+        disp_line(x+6, y+4, x+3, y+6);
+        disp_line(x+8, y+1, x+5, y+4);
+        disp_line(x+5, y+4, x+7, y+4);
+        disp_line(x+7, y+4, x+4, y+6);
+    }
+    else {
+        if (lvl >= 1) disp_box(x+2, y+2, 2, 5, true);
+        if (lvl >= 2) disp_box(x+5, y+2, 2, 5, true);
+        if (lvl >= 3) disp_box(x+8, y+2, 2, 5, true);
+    }
+}
+
+
+
+/********************************************************
+ * Width of a string in pixels in the current font.
+ * Mirrors the advance arithmetic of disp_writeText():
+ * each character advances font_width+1, narrow ones 2 less.
+ ********************************************************/
+
+int disp_textWidth(const char* strp)
+{
+    int w = 0;
+
+    if (strp == NULL)
+        return 0;
+    for (; *strp; strp++) {
+        uint8_t c = (uint8_t) *strp;
+        if (c < 32 || c > MAX_FONT)
+            c = '?';
+        w += font_width + (font_xspace ? 1 : 0) + 1;
+        if (c == '.' || c == ',' || c == ':' || c == ';' || c == '1' ||
+            c == 'l' || c == 'I' || c == 'i' || c == 'j' || c == ' ')
+            w -= 2;
+    }
+    return w;
+}
+
+
+
+/***********************************************************
+ * Charge (mains power) indicator - a lightning bolt
+ ***********************************************************/
+
+void disp_charge(int x, int y) 
+{
+    disp_line(x+6, y,   x+2, y+4);
+    disp_line(x+2, y+4, x+6, y+4);
+    disp_line(x+6, y+4, x+2, y+9);
+    disp_line(x+7, y,   x+3, y+4);
+    disp_line(x+3, y+4, x+7, y+4);
+    disp_line(x+7, y+4, x+3, y+9);
 }
 
 
