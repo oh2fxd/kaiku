@@ -77,9 +77,9 @@ called `Arctic-Hmac` on the wire so clients written for upstream keep working.
 What this fork changed, and why, is listed in
 [`doc/IMPROVEMENTS.md`](doc/IMPROVEMENTS.md).
 
-See also the [Polaric Server project](https://github.com/PolaricServer). 
-
-[Documentation](https://doc.arctictracker.no) website.  
+[Upstream documentation](https://doc.arctictracker.no) is still the best
+reference for the hardware and for the parts of the firmware that are
+unchanged.
 
 
 ## Supported hardware
