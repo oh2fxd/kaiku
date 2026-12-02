@@ -13,11 +13,19 @@ profile decides what the device does.
 ## Building and first start
 
 ```sh
+# one-time: XPowersLib v0.3.1 (the PMU library) as a sibling checkout
+git clone https://github.com/lewisxhe/XPowersLib ../esp32/XPowersLib
+git -C ../esp32/XPowersLib checkout 94e9f40   # v0.3.1
+
 . ~/esp/esp-idf-5.5/export.sh       # ESP-IDF 5.5.x
 idf.py set-target esp32s3          # already set in sdkconfig.defaults
 idf.py build
 idf.py -p /dev/ttyACM0 flash
 ```
+
+If XPowersLib lives somewhere else, export `KAIKU_XPOWERSLIB=/path/to/XPowersLib`
+before building. The library is pinned older than current `master` because
+this firmware calls `fuelGaugeControl()`, which upstream removed in 2025-11.
 
 The firmware starts with **no station configured**: the default callsign is
 `NOCALL`, the iGate and the tracker profile are off, there is no WiFi network

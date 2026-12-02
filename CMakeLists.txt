@@ -4,7 +4,15 @@
 # CMakeLists in this exact order for cmake to work correctly
 cmake_minimum_required(VERSION 3.5)
 
-set(EXTRA_COMPONENT_DIRS ../esp32/XPowersLib)
+# XPowersLib is a separate checkout, not part of this repository (it is the
+# lewisxhe/XPowersLib library, pinned to v0.3.1 - see doc/IMPROVEMENTS.md §9).
+# Point KAIKU_XPOWERSLIB at it, or keep it next to this tree as
+# ../esp32/XPowersLib.
+if(DEFINED ENV{KAIKU_XPOWERSLIB})
+    set(EXTRA_COMPONENT_DIRS $ENV{KAIKU_XPOWERSLIB})
+else()
+    set(EXTRA_COMPONENT_DIRS ../esp32/XPowersLib)
+endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(Kaiku)
