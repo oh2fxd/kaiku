@@ -268,5 +268,37 @@ issues in this fork's own code belong here.
 
 ## Screenshots
 
-Screenshots of the web UI and photos of the hardware will be added here as they
-are produced.
+The web UI is served from the box itself. In these captures every value the
+firmware's own API would report — callsign, LAN address, MAC, serial, SSID and
+position — is replaced by the documentation placeholders (`N0CALL`,
+`192.168.1.50`, `example`, 60.17 N 25.00 E).
+
+**Tracker profile** — status, RX history, station settings and WiFi:
+
+| Status | RX history |
+| :---: | :---: |
+| [![Status tab: firmware version, battery, heap, filesystem and MAC](doc/img/web-tracker-status.png)](doc/img/web-tracker-status.png) | [![RX tab: last received frames with RSSI](doc/img/web-tracker-rx.png)](doc/img/web-tracker-rx.png) |
+| **Tracker** | **WiFi** |
+| [![Tracker tab: callsign, station symbol, path and beacon timing](doc/img/web-tracker-aprs.png)](doc/img/web-tracker-aprs.png) | [![WiFi tab: soft-AP settings and stored networks](doc/img/web-tracker-wifi.png)](doc/img/web-tracker-wifi.png) |
+
+**iGate profile** — the same firmware with gating enabled. The static position
+is only beaconed to APRS-IS (no RF), and it is picked on the map:
+
+| Light | Dark |
+| :---: | :---: |
+| [![iGate tab: profile select, APRS-IS server, passcode and the map picker](doc/img/web-igate-igate.jpg)](doc/img/web-igate-igate.jpg) | [![The same page with the dark colour scheme](doc/img/web-igate-dark.jpg)](doc/img/web-igate-dark.jpg) |
+
+The layout follows `prefers-color-scheme` and collapses to a single column on
+phone-width screens:
+
+| Dark, status | Phone width |
+| :---: | :---: |
+| [![Status tab in dark mode](doc/img/web-status-dark.png)](doc/img/web-status-dark.png) | [![Status tab at 390 px width](doc/img/web-mobile-status.png)](doc/img/web-mobile-status.png) |
+
+**Hardware** — a LilyGo T-TWR REV2.1, shown here as the tracker and as the
+unit that runs the iGate profile. The callsign and LAN address on the panels
+are redacted:
+
+| Tracker | iGate, in its case |
+| :---: | :---: |
+| [![T-TWR running the tracker profile: 144.800 MHz, v4.10, WIDE1-1 path](doc/img/hardware-tracker.jpg)](doc/img/hardware-tracker.jpg) | [![The second T-TWR in a case with its antenna feed, running the iGate profile](doc/img/hardware-igate.jpg)](doc/img/hardware-igate.jpg) |
