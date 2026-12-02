@@ -292,11 +292,12 @@ esp_err_t rest_get_input(httpd_req_t *req,  char **buf, int *size)
  *******************************************************************************************/
 
 esp_err_t rest_AUTH(httpd_req_t *req) {
-    ESP_LOGD(TAG, "Client auth: %s", get_client_ip(req));
-    if (rest_isAuth(req, "", 0) != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Authenticaion failed");
-        return ESP_FAIL;
-    }
+    /* The REST API is open on the local network. The HMAC scheme is still
+     * implemented in security.c and the API.KEY parameter still exists, but
+     * nothing requires it: the device is reachable by anyone who can reach
+     * its network, which is the trust model for a ham radio appliance on the
+     * shack LAN. Do not expose the web UI to the internet. */
+    (void) req;
     return ESP_OK;
 }
 
@@ -315,10 +316,9 @@ esp_err_t rest_JSON_input(httpd_req_t *req,  cJSON **json)
     if (rest_get_input(req, &buf, &size) == ESP_FAIL)
         return ESP_FAIL;
     
-    if (rest_isAuth(req, buf, size) != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Authentication failed");
-        return ESP_FAIL;
-    } 
+    /* Payload MAC is not required either: the API is open on the LAN, see
+     * rest_AUTH() above. */
+    (void) size;
     
     *json = cJSON_Parse(buf);
     if (*json==NULL) {

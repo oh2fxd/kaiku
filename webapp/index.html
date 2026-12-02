@@ -275,7 +275,6 @@ dialog .row { margin-bottom: 0; justify-content: flex-end; }
 <header>
   <span class="brand">Kaiku</span>
   <span id="dev" class="dev"></span>
-  <button id="lockbtn" class="ghost" title="Forget the stored API key" hidden>Lock</button>
 </header>
 <nav id="nav">
   <button data-tab="status" class="on">Status</button>
@@ -287,17 +286,6 @@ dialog .row { margin-bottom: 0; justify-content: flex-end; }
 <main id="view"><p class="hint">Loading&hellip;</p></main>
 <div id="msg"></div>
 
-<dialog id="unlock">
-  <form method="dialog" id="unlockform">
-    <h2>API key</h2>
-    <p class="hint">API key stored on the device (API.KEY).</p>
-    <input id="key" type="password" autocomplete="current-password" placeholder="API key" required>
-    <div class="row">
-      <button value="cancel" class="ghost" formnovalidate>Cancel</button>
-      <button value="go" class="primary">Unlock</button>
-    </div>
-  </form>
-</dialog>
 
 <script src="net.js"></script>
 <script src="app.js"></script>

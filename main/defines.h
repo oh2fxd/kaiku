@@ -15,6 +15,10 @@
 
 
 #define FW_NAME "Kaiku"
+/* Shown to the APRS network: the status packet's FW= field and the APRS-IS
+ * login "vers" string. The vers token must stay one word. */
+#define FW_IDENT  "Kaiku Enhanced Edition OH2FXD"
+#define FW_VERS   "Kaiku-EE-OH2FXD"
 #define FW_DATE __DATE__
 
 #define BIT_0	( 1 << 0 )

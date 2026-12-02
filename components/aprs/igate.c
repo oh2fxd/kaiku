@@ -393,7 +393,7 @@ void igate_login(char* user, uint16_t pass, char* filter)
 {
     int n=0;
     char buf[128];
-    n = sprintf(buf, "user %s pass %d vers Arctic-Tracker %s", user, pass, VERSION_SSTRING);
+    n = sprintf(buf, "user %s pass %d vers %s %s", user, pass, FW_VERS, VERSION_SSTRING);
     ESP_LOGD(TAG, "Login string: %s", buf);
     inet_write(buf, n);
   

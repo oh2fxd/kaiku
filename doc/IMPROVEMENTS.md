@@ -551,3 +551,20 @@ the same position report as the tracker but with the `TCPIP*` path
 the connection is up and writes the line to the socket. The position is the
 stored static position (`gps_get_pos()` on an iGate), so it works without a
 GNSS fix. If no position is configured nothing is sent.
+
+## 24. No API key, and the APRS identity says whose edition it is
+
+*Change 1 — open API.* `rest_AUTH()` in `components/networking/restapi.c` now
+returns `ESP_OK` and the JSON-input check no longer verifies the payload MAC.
+The web UI dropped the unlock dialog, the HMAC code in `net.js` (now a plain
+`fetch` wrapper) and the Lock button. `API.KEY` and `security.c` stay in the
+tree for anyone who wants to re-enable it; nothing reads them. The device is
+assumed to be on a trusted LAN, which is the only sensible model for a ham
+appliance that has to be usable from a phone browser.
+
+*Change 2 — APRS identity.* The APRS-IS login string is
+`user <call> pass <passcode> vers Kaiku-EE-OH2FXD <version>` (one-word token,
+as the protocol requires) and the over-the-air status packet now starts with
+`FW=Kaiku Enhanced Edition OH2FXD <version> / VBATT=...`, so APRS clients and
+aprs.fi show the fork and its maintainer instead of the original software name.
+Those two strings live in `main/defines.h` as `FW_IDENT` and `FW_VERS`.

@@ -433,7 +433,7 @@ static void report_status(posdata_t* pos)
 
     
     /* Send firmware version and battery voltage in status report */
-    fbuf_putstr(&packet, "FW=AT ");
+    fbuf_putstr(&packet, "FW=" FW_IDENT " ");
     fbuf_putstr(&packet, VERSION_STRING);
     fbuf_putstr(&packet, " / VBATT="); 
     fbuf_putstr(&packet, vbatt);

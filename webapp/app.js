@@ -49,22 +49,8 @@ function toast(text, bad) {
   toastTimer = setTimeout(() => { box.className = ''; }, 2600);
 }
 
-function needKey() {
-  $('key').value = '';
-  const d = $('unlock');
-  if (!d.open) d.showModal();
-}
-
 function fail(e) {
-  if (e && e.auth) {
-    AT.lock();
-    $('lockbtn').hidden = true;
-    $('dev').textContent = '';
-    $('view').innerHTML = '';
-    needKey();
-  } else {
-    toast((e && e.message) || 'Request failed', true);
-  }
+  toast((e && e.message) || 'Request failed', true);
 }
 
 /* ------------------------------------------------------------------ */
@@ -446,11 +432,8 @@ async function viewWifi(v) {
     fields.push({ id: 'ap_' + i + '_ssid', label: 'Network ' + (i + 1), extra: 'autocapitalize="none"' });
     fields.push({ id: 'ap_' + i + '_pw', label: 'Network ' + (i + 1) + ' password', type: 'pass' });
   }
-  /* API key and the track-log server key are deliberately not editable here:
-   * both are credentials, and a mistyped key locks the UI out of the device.
-   * They are set from the serial shell (apikey, tracklog). */
   v.innerHTML = '<h2>WiFi</h2>' + formHTML(fields, d) +
-    '<p class="hint">Networks are tried in order. The API key and track-log key are set from the serial shell only.</p>' + saveBar();
+    '<p class="hint">Networks are tried in order.</p>' + saveBar();
   await withSave(fields, d, '/api/wifi', true);
 }
 
@@ -463,7 +446,6 @@ async function select(name) {
   stopRxRefresh();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   const v = $('view');
-  if (!AT.key) { v.innerHTML = ''; needKey(); return; }
   v.innerHTML = '<p class="hint">Loading\u2026</p>';
   try {
     if (name === 'status') await viewStatus(v);
@@ -479,48 +461,9 @@ async function select(name) {
 
 document.querySelectorAll('#nav button').forEach(b => { b.onclick = () => select(b.dataset.tab); });
 
-$('lockbtn').onclick = () => {
-  AT.lock();
-  $('lockbtn').hidden = true;
-  $('dev').textContent = '';
-  $('view').innerHTML = '';
-  needKey();
-};
-
-$('unlockform').addEventListener('submit', async ev => {
-  const btn = ev.submitter;
-  if (btn && btn.value === 'cancel') return;
-  ev.preventDefault();
-  const k = $('key').value.trim();
-  if (!k) return;
-  try {
-    await AT.unlock(k);
-    await AT.get('/api/info');
-    await syncRole();
-    $('unlock').close();
-    $('lockbtn').hidden = false;
-    await select(tab);
-  } catch (e) {
-    AT.key = null;
-    localStorage.removeItem(AT_STORE);
-    toast('Key rejected', true);
-  }
-});
-
 (async function boot() {
-  const saved = AT.saved();
-  if (saved) {
-    try {
-      await AT.unlock(saved);
-      await AT.get('/api/info');
-      await syncRole();
-      $('lockbtn').hidden = false;
-      await select('status');
-      return;
-    } catch (e) {
-      AT.key = null;
-      localStorage.removeItem(AT_STORE);
-    }
-  }
-  needKey();
+  try {
+    await syncRole();
+  } catch (e) { /* role is cosmetic; the tabs still work */ }
+  await select('status');
 })();
