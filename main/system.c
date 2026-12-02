@@ -175,6 +175,12 @@ static esp_err_t _download_to_partition(const char* url, const char* partition_l
         .event_handler = _http_event_handler,
         .keep_alive_enable = true,
         .skip_cert_common_name_check = false,
+        /* GitHub answers 302 with a signed CDN URL whose query string is
+         * several hundred bytes; the default 512 byte request buffer cannot
+         * hold "GET <path>?<query> HTTP/1.1". */
+        .buffer_size = 4096,
+        .buffer_size_tx = 8192,
+        .max_redirection_count = 5,
     };
     if (!cert_pem || strlen(cert_pem) < 10) {
         config.cert_pem = NULL;
@@ -335,8 +341,11 @@ esp_err_t firmware_upgrade()
         .event_handler = _http_event_handler,
         .keep_alive_enable = true,
         .skip_cert_common_name_check = false,
-        /* GitHub release assets answer 302 to a CDN host. */
+        /* GitHub release assets answer 302 to a CDN host whose signed query
+         * string is far longer than the 512 byte default request buffer. */
         .max_redirection_count = 5,
+        .buffer_size = 4096,
+        .buffer_size_tx = 8192,
         .timeout_ms = 20000
     };   
     esp_https_ota_config_t ota_config = {
