@@ -64,8 +64,11 @@ function fieldHTML(f, data) {
       (val ? ' checked' : '') + '><span>' + esc(f.label) + '</span></label>';
   }
   if (f.type === 'sel' || f.type === 'boolsel') {
+    /* boolsel arrives as JSON true/false from cJSON_AddBoolToObject, but its
+     * options are '0'/'1'; without this the select always showed "Tracker". */
+    const cur = f.type === 'boolsel' ? (val ? '1' : '0') : String(val);
     const opts = (f.opts || []).map(o =>
-      '<option value="' + esc(o[0]) + '"' + (String(val) === String(o[0]) ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('');
+      '<option value="' + esc(o[0]) + '"' + (cur === String(o[0]) ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('');
     return '<label class="f"><span>' + esc(f.label) + '</span><select id="' + f.id + '">' + opts + '</select></label>';
   }
   let type = 'text', step = '', v = val === undefined || val === null ? '' : val;
