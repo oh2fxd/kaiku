@@ -112,7 +112,11 @@ static cond_t tx_off;
 #define WAIT_TX_OFF  cond_wait(tx_off)
 
 
-#define RSSI_THRESHOLD 55
+/* Carrier-sense threshold for AT+RSSI (datasheet: larger = stronger signal).
+ * Upstream ships 55, which is below the idle noise floor (58-60) at this
+ * location, so sa8_wait_channel_ready() never returns and nothing ever
+ * transmits. 90 is a temporary value pending a reading from a real signal. */
+#define RSSI_THRESHOLD 90
 #define SA868_REPLY_SIZE 16
 #define SA868_REPLY_TIMEOUT_MS 5000
 #define SA868_READ_POLL_MS 20
