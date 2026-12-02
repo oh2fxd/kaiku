@@ -3,7 +3,7 @@
 This firmware, **Kaiku**, is a fork of
 [`Hamlabs/ArcticTracker-ESP32`](https://github.com/Hamlabs/ArcticTracker-ESP32)
 by **Øyvind Hanssen, LA7ECA**, at commit `8bfe755` ("Authenticated messages",
-2026-11-21), upstream version `v4.2`; this fork reports `v4.5`. All credit for
+2026-11-21), upstream version `v4.2`; this fork reports `v4.6`. All credit for
 the original design, firmware and hardware belongs to him. See the "Credits and
 lineage" section of the README.
 It was developed and tested on two **LilyGo T-TWR REV2.1** boards (SKU H710,
