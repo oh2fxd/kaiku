@@ -7,8 +7,10 @@
 
 **Kaiku** is this fork's name for an APRS platform built on the ESP32-S3, a
 GNSS receiver, a small display and a VHF/UHF radio module. The same firmware
-runs in one of three **profiles** - `iGate`, `Tracker` or digipeater - and can
-use WiFi and the internet when available.
+runs in one of two **profiles** - `iGate` or `Tracker` - and can use WiFi and
+the internet when available. The digipeater is not a profile: it is an
+independent function (`digi on`) that can be enabled in either profile, and
+also works with both of them switched off.
 
 "Kaiku" is Finnish for *echo*: a beacon is your position echoing outward, and
 the digipeaters echo it further. It is not a place, a region or a role - the
@@ -17,7 +19,15 @@ profile decides what the device does.
 ## Building and first start
 
 ```sh
-# one-time: XPowersLib v0.3.1 (the PMU library) as a sibling checkout
+# 1. this firmware
+git clone https://github.com/oh2fxd/kaiku.git
+cd kaiku
+
+# 2. ESP-IDF 5.5.x (see the ESP-IDF docs for the full install)
+git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf-5.5
+~/esp/esp-idf-5.5/install.sh esp32s3
+
+# 3. one-time: XPowersLib v0.3.1 (the PMU library) as a sibling checkout
 git clone https://github.com/lewisxhe/XPowersLib ../esp32/XPowersLib
 git -C ../esp32/XPowersLib checkout 94e9f40   # v0.3.1
 
@@ -26,6 +36,9 @@ idf.py set-target esp32s3          # already set in sdkconfig.defaults
 idf.py build
 idf.py -p /dev/ttyACM0 flash
 ```
+
+The `../esp32/XPowersLib` path is relative to the firmware checkout; if the
+two are not siblings, use an absolute path.
 
 If XPowersLib lives somewhere else, export `KAIKU_XPOWERSLIB=/path/to/XPowersLib`
 before building. The library is pinned older than current `master` because

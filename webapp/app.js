@@ -354,18 +354,8 @@ function mountMap(lat, lon) {
 async function viewAprs(v) {
   const d = await AT.get('/api/aprs');
   const fields = symbolFields(d.symbol);
-  const igate = (localStorage.getItem(AT_ROLE) || 'Tracker') === 'iGate';
-  const posHint = igate
-    ? 'The iGate reports this position; it does not use the GNSS module. Click the map or type the coordinates.'
-    : 'The tracker reports its GNSS fix; this position is not transmitted. Click the map or type the coordinates.';
-  v.innerHTML = '<h2>Station</h2>' + formHTML(fields, d) +
-    '<h2>Static position</h2>' +
-    '<p class="hint">' + posHint + '</p>' +
-    '<div id="map"></div>' +
-    formHTML(POS_FIELDS, d) +
-    saveBar();
-  mountMap(Number(d.poslat) || 0, Number(d.poslon) || 0);
-  await withSave(fields.concat(POS_FIELDS), d, '/api/aprs', true);
+  v.innerHTML = '<h2>Station</h2>' + formHTML(fields, d) + saveBar();
+  await withSave(fields, d, '/api/aprs', true);
 }
 
 const IGATE_FIELDS = [
@@ -391,12 +381,19 @@ function aprsPasscode(call) {
   return h & 0x7fff;
 }
 
+/* The iGate reports its static position to APRS-IS (IGATE.BEACON) and has no
+ * GNSS, so the map lives here. The tracker takes its position from GNSS. */
 async function viewIgate(v) {
-  const d = await AT.get('/api/digi');
+  const [d, a] = await Promise.all([AT.get('/api/digi'), AT.get('/api/aprs')]);
   showRole(d.igateOn ? 'iGate' : 'Tracker');
   v.innerHTML = '<h2>iGate</h2>' + formHTML(IGATE_FIELDS, d) +
     '<p class="hint">Passcode is computed from the APRS-IS user callsign (SSID ignored) when you edit that field.</p>' +
+    '<h2>Static position</h2>' +
+    '<p class="hint">Beaconed to APRS-IS on this position (no RF). Click the map or type the coordinates.</p>' +
+    '<div id="map"></div>' +
+    formHTML(POS_FIELDS, a) +
     saveBar();
+  mountMap(Number(a.poslat) || 0, Number(a.poslon) || 0);
   const user = $('user'), pass = $('passcode');
   if (user && pass) {
     const calc = () => {
@@ -407,8 +404,29 @@ async function viewIgate(v) {
     if (!Number(pass.value))
       calc();
   }
-  await withSave(IGATE_FIELDS, d, '/api/digi', true,
-    f => showRole(f.igateOn ? 'iGate' : 'Tracker'));
+  $('save').onclick = async () => {
+    const btn = $('save');
+    btn.disabled = true;
+    try {
+      const form = formRead(IGATE_FIELDS, d);
+      await AT.put('/api/digi', form);
+      const pos = formRead(POS_FIELDS, a);
+      const moved = pos.poslat !== (Number(a.poslat) || 0) ||
+                    pos.poslon !== (Number(a.poslon) || 0);
+      if (moved)
+        await AT.put('/api/aprs', Object.assign({}, a, pos));
+      showRole(form.igateOn ? 'iGate' : 'Tracker');
+      toast('Saved');
+      if (moved) {
+        a.poslat = pos.poslat;
+        a.poslon = pos.poslon;
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      btn.disabled = false;
+    }
+  };
 }
 
 async function viewWifi(v) {

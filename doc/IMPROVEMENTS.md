@@ -472,8 +472,9 @@ The fork is not presented as "Arctic Tracker" so it cannot be confused with
 upstream, but the lineage stays visible in the README and in every original
 copyright header. The name is **Kaiku** - Finnish for *echo*: a position report
 echoes outward through the digipeaters, which is what the device does. It is
-deliberately not a place name and not a role: `iGate` and `Tracker` are
-profiles of one firmware, so neither word is part of the name.
+deliberately not a place name and not a role: `iGate` and `Tracker` are the
+two profiles of one firmware, and the digipeater is an independent function
+that either profile can enable, so none of those words is part of the name.
 
 Renamed: `FW_NAME` ("Kaiku", version `v4.5`), the boot welcome screen
 (`Kaiku iGate` / `Kaiku Tracker`), the web UI title and header, the default APRS
