@@ -10,11 +10,11 @@
 
 
 /* Version of software */
-#define VERSION_SSTRING "4.2"
-#define VERSION_STRING  "v4.2"
+#define VERSION_SSTRING "4.5"
+#define VERSION_STRING  "v4.5"
 
 
-#define FW_NAME "Arctic Tracker"
+#define FW_NAME "Kaiku"
 #define FW_DATE __DATE__
 
 #define BIT_0	( 1 << 0 )

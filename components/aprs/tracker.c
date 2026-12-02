@@ -182,7 +182,7 @@ static void tracker(void* arg)
     uint8_t t;    
     sleepMs(2000);
     ESP_LOGI(TAG, "Starting tracker task");
-    uint8_t st_count = get_byte_param("STATUSTIME", DFL_STATUSTIME); 
+    uint16_t st_count = get_u16_param("STATUSTIME", DFL_STATUSTIME); 
     gps_on();    
     if (!TRACKER_TRX_ONDEMAND)
        radio_require();
@@ -193,7 +193,7 @@ static void tracker(void* arg)
         * object reports to be sent. 
         */  
         gps_getstored();
-        uint8_t statustime = get_byte_param("STATUSTIME", DFL_STATUSTIME); 
+        uint16_t statustime = get_u16_param("STATUSTIME", DFL_STATUSTIME); 
         waited = gps_wait_fix( GPS_TIMEOUT * TRACKER_SLEEP_TIME * TIMER_RESOLUTION);
         if (!gps_is_fixed())
            st_count += GPS_TIMEOUT-1; 
@@ -313,7 +313,7 @@ static bool should_update(posdata_t* prev_gps, posdata_t* prev, posdata_t* curre
 {
     uint16_t turn_limit = get_u16_param ("TURNLIMIT", DFL_TURNLIMIT);
     uint8_t  minpause   = get_byte_param("MINPAUSE",  DFL_MINPAUSE);
-    uint8_t  maxpause   = get_byte_param("MAXPAUSE",  DFL_MAXPAUSE);
+    uint16_t maxpause   = get_u16_param("MAXPAUSE",  DFL_MAXPAUSE);
     uint8_t  mindist    = get_byte_param("MINDIST",   DFL_MINDIST);
     
     uint32_t dist       = (prev->timestamp==0) ? 0 : gps_distance(prev, current);

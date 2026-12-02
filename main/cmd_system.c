@@ -501,7 +501,14 @@ static int do_pos(int argc, char** argv)
         if (n==0)
             printf("Position not set\n");
         else
-            printf("Lat: %3.4f, Lng: %3.4f\n", pos.latitude, pos.longitude);
+            printf("Configured position: %3.4f, %3.4f\n", pos.latitude, pos.longitude);
+
+        /* What the firmware actually uses: the iGate only takes the configured
+         * position, the tracker only takes the GNSS fix. */
+        posdata_t* p = gps_get_pos();
+        printf("In use: %s (%3.5f, %3.5f)\n",
+               gps_static_only() ? "static" : "GNSS",
+               p->latitude, p->longitude);
     }
     else if (argc == 2) {
         if (strcasecmp(argv[1], "DELETE") == 0) {
