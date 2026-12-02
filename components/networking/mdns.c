@@ -44,17 +44,17 @@ void mdns_start(char* ident) {
     char buffer[64]; 
     
     /* Set hostname */
-    sprintf(hostname, "arctic-%s", ident);
+    sprintf(hostname, "kaiku-%s", ident);
     mdns_hostname_set(hostname);
     
     /* Set default instance */
-    sprintf(buffer, "Arctic Tracker: %s", ident);
+    sprintf(buffer, "Kaiku: %s", ident);
     mdns_instance_name_set(buffer);
     
     /* Announce services */
     mdns_service_remove_all();
     mdns_service_add(NULL, "_https", "_tcp", 443, NULL, 0);
-    mdns_service_instance_name_set("_https", "_tcp", "Arctic Tracker");
+    mdns_service_instance_name_set("_https", "_tcp", "Kaiku");
     
     mdns_txt_item_t txtData[1] = {
         {"ident", ident}

@@ -202,7 +202,7 @@ void wifi_init(void)
     xEventGroupSetBits(wifi_event_group, DISCONNECTED_BIT);
     
     esp_netif_init();
-    sprintf(default_ssid, "Arctic_%s", ident);
+    sprintf(default_ssid, "Kaiku_%s", ident);
     
     
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -611,7 +611,11 @@ static void task_autoConnect( void * pvParms )
             n=0;
         }
         else { 
-            if (n>0) { 
+            /* Give the access point a few tries before going into the
+               power-saving suspend, which takes AUTOCONNECT_PERIOD (300 s)
+               and leaves the board unreachable after a reboot when the
+               first join happens to fail. */
+            if (n>2) { 
                 // Turn off wifi to save power?
                 ESP_LOGI(TAG, "Waiting - to save power");
                 if (!wifi_softAp_isEnabled())

@@ -181,7 +181,7 @@ static int _generate(void)
     
     /* Add SAN extensions */
     char mydomain[32];
-    sprintf(mydomain, "arctic-%s.local", (strncmp(mycall, "NOCALL", 6) != 0 ? mycall : serialno));
+    sprintf(mydomain, "kaiku-%s.local", (strncmp(mycall, "NOCALL", 6) != 0 ? mycall : serialno));
     const char *domains[] = { mydomain };
     add_dns_san(cert, domains, 1);
     

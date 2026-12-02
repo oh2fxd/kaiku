@@ -33,6 +33,13 @@
 #include "igate.h"
 #include "tracklogger.h"
 #include "encryption.h"
+#include "gui.h"
+#include "gps.h"
+
+#define JSON_FLOAT(root, id) ((float) JSON_GETITEM(root, id, double, 0))
+
+/* Radio settings handled by components/aprs/cmd_aprs.c */
+extern void hdl_txlow(bool on);
 
 
 #define TAG "rest"
@@ -118,7 +125,19 @@ static esp_err_t aprs_get_handler(httpd_req_t *req)
     get_str_param("REP.COMMENT", buf, 64, DFL_REP_COMMENT);
     cJSON_AddStringToObject(root, "comment", buf);
     
-    cJSON_AddNumberToObject(root, "maxpause",  get_byte_param("MAXPAUSE", DFL_MAXPAUSE) );
+    /* Static position (the same binary param the "pos" shell command sets).
+     * 0/0 means "not configured". */
+    {
+        latlong_t pos;
+        if (get_bin_param("pos", &pos, sizeof(latlong_t), NULL) == 0) {
+            pos.latitude = 0;
+            pos.longitude = 0;
+        }
+        cJSON_AddNumberToObject(root, "poslat", pos.latitude);
+        cJSON_AddNumberToObject(root, "poslon", pos.longitude);
+    }
+    
+    cJSON_AddNumberToObject(root, "maxpause",  get_u16_param("MAXPAUSE", DFL_MAXPAUSE) );
     cJSON_AddNumberToObject(root, "minpause",  get_byte_param("MINPAUSE", DFL_MINPAUSE) );
     cJSON_AddNumberToObject(root, "mindist",   get_byte_param("MINDIST", DFL_MINDIST));
     cJSON_AddNumberToObject(root, "repeat",    get_byte_param("REPEAT", DFL_REPEAT));
@@ -141,6 +160,7 @@ static esp_err_t aprs_get_handler(httpd_req_t *req)
 #else
     cJSON_AddNumberToObject(root, "txfreq",    get_i32_param("TXFREQ", DFL_TXFREQ));
     cJSON_AddNumberToObject(root, "rxfreq",    get_i32_param("RXFREQ", DFL_RXFREQ));
+    cJSON_AddBoolToObject(root,   "txlow",     GET_BOOL_PARAM("TXLOW.on", DFL_TXLOW_ON));
 #endif
     
     return rest_JSON_send(req, root);
@@ -175,7 +195,21 @@ static esp_err_t aprs_put_handler(httpd_req_t *req)
     
     set_str_param("SYMBOL",   JSON_STR(root, "symbol"));
     set_str_param("REP.COMMENT",  JSON_STR(root, "comment"));
-    set_byte_param("MAXPAUSE", JSON_BYTE(root, "maxpause"));
+    /* Static position: apply immediately so distance/bearing on the RX
+     * splash works without a reboot. 0/0 clears it. */
+    {
+        latlong_t pos;
+        pos.latitude  = JSON_FLOAT(root, "poslat");
+        pos.longitude = JSON_FLOAT(root, "poslon");
+        if (pos.latitude != 0 || pos.longitude != 0) {
+            set_bin_param("pos", &pos, sizeof(latlong_t));
+            gps_getstored();
+        }
+        else
+            delete_param("pos");
+    }
+    
+    set_u16_param("MAXPAUSE", JSON_U16(root, "maxpause"));
     set_byte_param("MINPAUSE", JSON_BYTE(root, "minpause"));
     set_byte_param("MINDIST",  JSON_BYTE(root, "mindist"));
     set_byte_param("REPEAT",   JSON_BYTE(root, "repeat"));
@@ -201,6 +235,8 @@ static esp_err_t aprs_put_handler(httpd_req_t *req)
 #else
     set_i32_param("TXFREQ",    JSON_INT(root, "txfreq"));
     set_i32_param("RXFREQ",    JSON_INT(root, "rxfreq"));
+    set_byte_param("TXLOW.on", JSON_BOOL(root, "txlow"));
+    hdl_txlow(JSON_BOOL(root, "txlow"));
 #endif
     
     cJSON_Delete(root);
@@ -486,6 +522,29 @@ static esp_err_t trackers_handler(httpd_req_t *req) {
 
 
 /******************************************************************
+ *   GET handler for recent received packets (RX history)
+ ******************************************************************/
+
+static esp_err_t rxhist_handler(httpd_req_t *req) {   
+    rest_cors_enable(req);
+    CHECK_AUTH(req);
+  
+    cJSON *root = cJSON_CreateArray();
+    rx_rec_t rec[RX_HIST_MAX];
+    int n = rxhist_get(rec, RX_HIST_MAX);
+    for (int i = 0; i < n; i++) {
+        cJSON *obj = cJSON_CreateObject();
+        cJSON_AddNumberToObject(obj, "t", (double) rec[i].t);
+        cJSON_AddNumberToObject(obj, "rssi", rec[i].rssi);
+        cJSON_AddStringToObject(obj, "frame", rec[i].frame);
+        cJSON_AddItemToArray(root, obj);
+    }
+    return rest_JSON_send(req, root);
+}
+
+
+
+/******************************************************************
  *   PUT handler for OTA firmware upgrade
  ******************************************************************/
 
@@ -527,6 +586,9 @@ void register_api_rest()
     
     REGISTER_GET("/api/trackers",     trackers_handler);
     REGISTER_OPTIONS("/api/trackers", rest_options_handler);
+    
+    REGISTER_GET("/api/rx",          rxhist_handler);
+    REGISTER_OPTIONS("/api/rx",      rest_options_handler);
     
     REGISTER_GET("/api/digi",        digi_get_handler);
     REGISTER_PUT("/api/digi",        digi_put_handler);
