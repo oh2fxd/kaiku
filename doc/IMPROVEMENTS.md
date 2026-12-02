@@ -531,3 +531,22 @@ rendering.
 The map library (Leaflet) is loaded lazily from unpkg only when the Tracker tab
 opens, so a device without internet loses nothing and the page never waits for
 a CDN.
+
+## 24. iGate uploads its own position to APRS-IS (no RF)
+
+*Upstream behaviour:* the iGate only forwards packets it hears. Its own station
+has no position on APRS-IS unless the tracker profile is running as well, and
+the tracker profile transmits on the radio.
+
+*Change:* an iGate now uploads its own position straight to the APRS-IS
+connection, without touching the radio. `IGATE.BEACON` (minutes, default 30,
+0 disables) controls the interval; shell `igate-beacon <minutes>`, REST field
+`igateBeacon` in `/api/digi`, and the iGate tab.
+
+Implementation: `igate_beacon_frame()` in `components/aprs/tracker.c` builds
+the same position report as the tracker but with the `TCPIP*` path
+(`send_header(packet, true)`) and returns it as a TNC2 line;
+`igate_beacon()` in `components/aprs/igate.c` runs one minute at a time while
+the connection is up and writes the line to the socket. The position is the
+stored static position (`gps_get_pos()` on an iGate), so it works without a
+GNSS fix. If no position is configured nothing is sent.
