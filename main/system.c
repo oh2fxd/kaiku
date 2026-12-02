@@ -357,7 +357,7 @@ esp_err_t firmware_upgrade()
         sleepMs(500);
         beeps("--- -.-");
     } else {
-        ESP_LOGE(TAG, "Fw upgrade failed!");
+        ESP_LOGE(TAG, "Fw upgrade failed: %s (0x%x)", esp_err_to_name(ret), ret);
         return ESP_FAIL;
     }
     
