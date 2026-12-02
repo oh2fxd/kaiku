@@ -58,6 +58,17 @@ static bool monitor_pos, monitor_raw;
 static bool is_fixed = false;
 static bool is_present = false; 
 static bool stored = false; 
+
+/*
+ * Position source by role. An iGate is bolted to a wall and must only ever
+ * report the static position configured in the web UI; a tracker is mobile
+ * and must only ever report the GNSS fix. A static position on a tracker
+ * would put a station that is driving around on the map at home, so the
+ * fallback is not used there - it sends status packets instead until the
+ * GNSS has a fix.
+ */
+static bool static_only = false;
+static posdata_t stored_pos;
 static float altitude = -1;
 static float pdop = -1;
 
@@ -112,19 +123,29 @@ void gps_init(uart_port_t uart)
  */
 bool gps_getstored() 
 {
+    if (!static_only) {
+        /* The tracker reports the GNSS fix only. */
+        stored = false;
+        return false;
+    }
+
     latlong_t pos;
     int n = get_bin_param("pos", &pos, sizeof(latlong_t), NULL);
-    if (n == 0 || gps_is_present()) {
-       stored = false; 
-       return false;
+    if (n == 0) {
+        stored = false;
+        return false;
     }
-    
-    gps_current_pos.timestamp = getTime();
-    gps_current_pos.latitude = pos.latitude;
-    gps_current_pos.longitude = pos.longitude;
+
+    stored_pos.timestamp = getTime();
+    stored_pos.latitude  = pos.latitude;
+    stored_pos.longitude = pos.longitude;
+    stored_pos.speed     = 0;
+    stored_pos.altitude  = 0;
+    stored_pos.course    = 0;
     stored = true;
     return true;
 }
+
 
 
 
@@ -198,7 +219,7 @@ static void nmeaListener(void* arg)
  ***********************************************************************/
 
 posdata_t*  gps_get_pos()
-   { return &gps_current_pos; }
+   { return static_only ? &stored_pos : &gps_current_pos; }
    
 time_t gps_get_time()
    { return gps_current_time; } 
@@ -245,6 +266,20 @@ void gps_off()
 bool gps_is_present() 
 {
   return  is_present;
+}
+
+
+/* Role switch, called once at startup. */
+bool gps_static_only(void)
+{
+  return static_only;
+}
+
+
+void gps_set_static_only(bool on)
+{
+  static_only = on;
+  ESP_LOGI(TAG, "Position source: %s", on ? "static (configured)" : "GNSS");
 }
 
 
@@ -399,15 +434,14 @@ void notify_fix(bool lock)
 
 
 bool gps_is_fixed() { 
-   bool available =  (is_fixed || stored );
-   return available; 
+   return static_only ? stored : is_fixed;
 }
    
   
 /* Return true if we waited */   
 bool gps_wait_fix(uint16_t timeout)
 { 
-    if (is_fixed || stored) 
+    if (gps_is_fixed()) 
         return false;      
     WAIT_FIX(timeout==0 ? portMAX_DELAY : timeout);
     return true;

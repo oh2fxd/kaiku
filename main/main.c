@@ -129,10 +129,11 @@ void run_console()
     /* Figure out if the terminal supports escape sequences */
     int probe_status = linenoiseProbe();
     printf("\n"
-        "Welcome to Arctic Tracker %s on ESP32S3, by LA7ECA.\n\n"
+        "Welcome to %s %s on ESP32S3, by LA7ECA.\n\n"
         "Type 'help' to get the list of commands.\n"
         "Use UP/DOWN arrows to navigate through command history.\n"
-        "Press TAB when typing command name to auto-complete.\n", VERSION_SSTRING);
+        "Press TAB when typing command name to auto-complete.\n",
+        FW_NAME, VERSION_SSTRING);
     
     if (probe_status) { /* zero indicates success */
         printf("\n"
@@ -201,12 +202,18 @@ static void startup(void* arg)
 #endif
 //    time_init();
     gps_init(GPS_UART);
+    /* Position source follows the role: the iGate uses only the static
+     * position from the web UI (it never reports a GNSS fix), the tracker
+     * uses only its GNSS fix (it never reports a configured position). */
+    gps_set_static_only(GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON));
+    gps_getstored();
     tracker_init(oq);
     tracklog_init();
     digipeater_init(oq);
     igate_init(); 
     mon_init();
     netmon_init();
+    splash_init();
 #if defined(ARCTIC4_UHF)   
     logmon_init();
 #endif
@@ -280,6 +287,8 @@ void app_main()
     rest_start(HTTP_PORT, HTTPS_PORT, "/");
     ui_init();
     batt_init(); // Move this first? Move i2c initialization out of display code
+    sleepMs(3000);       /* keep the splash up for a moment */
+    status_show();       /* then switch to the live status screen */
 
     /* Put this on CPU #1 or we may run out of interrupts */
     xTaskCreatePinnedToCore(&startup, "Startup thread", 

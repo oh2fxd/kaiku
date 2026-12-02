@@ -48,6 +48,8 @@ float       gps_get_pdop();
 posdata_t*  gps_get_pos(void);
 time_t      gps_get_time(void);
 bool        gps_getstored(); 
+void        gps_set_static_only(bool on);
+bool        gps_static_only(void);
 uint32_t    gps_distance(posdata_t*, posdata_t*);
 int16_t     gps_bearing(posdata_t *from, posdata_t *to);
 void        gps_mon_pos (void);
