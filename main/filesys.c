@@ -37,11 +37,10 @@
  *  FATFS FILESYSTEM 
  **************************************************/
 
-#define FATFS_LABEL "storage"
+#define FATFS_LABEL  "storage"
 #define FATFS_LABEL2 "webapp"
 
-#define FATFS_PATH "/files"
-#define FATFS_PATH2 "/webapp"
+#define FATFS_PATH2 "/webapp"    /* FATFS_PATH comes from system.h */
 
 static char workingdir[263];
 wl_handle_t whandle = WL_INVALID_HANDLE;

@@ -24,7 +24,6 @@
 #include "system.h"
 #include "defines.h"
 #include "config.h"
-#include "digipeater.h"
 #include "igate.h"
 #include "ui.h"
 #include "gui.h"
@@ -46,38 +45,34 @@ typedef struct {
 
 
 /* Handler functions (defined below) */
+static void mhandle_profile(void*);
 static void mhandle_send(void*);
-static void mhandle_igate(void*); 
-static void mhandle_digi(void*); 
 static void mhandle_wifi(void*); 
-static void mhandle_softAp(void* x);
 static void mhandle_fwupgrade(void*); 
 static void mhandle_shutdown(void*);
 static void mhandle_restart(void*);
 static void mhandle_tracklog(void* x);
-static void mhandle_encrypt(void* x);
 
 
 
 static const MenuCommand items[] = 
 {
-    { "Send pos report",  mhandle_send,      NULL, NULL, false },
-    { "Restart..",        mhandle_restart,   NULL, NULL, false },
-    { "Soft Ap",          mhandle_softAp,    NULL, "SOFTAP.on",     DFL_SOFTAP_ON },
-    { "WIFI",             mhandle_wifi,      NULL, "WIFI.on",       DFL_WIFI_ON },
-    { "Igate",            mhandle_igate,     NULL, "IGATE.on",      DFL_IGATE_ON },
-    { "Digipeater",       mhandle_digi,      NULL, "DIGIPEATER.on", DFL_DIGIPEATER_ON },
-    { "Track log",        mhandle_tracklog,  NULL, "TRKLOG.on",     DFL_TRKLOG_ON },
-    { "Encryption",       mhandle_encrypt,   NULL, "CRYPTO.on",     DFL_CRYPTO_ON },
-    { "Firmware upgrade", mhandle_fwupgrade, NULL, NULL, false }
+    { "Role",         mhandle_profile,   NULL, NULL,             false },
+    { "Send pos",     mhandle_send,      NULL, NULL,             false },
+    { "Track log",    mhandle_tracklog,  NULL, "TRKLOG.on",      DFL_TRKLOG_ON },
+    { "WiFi",         mhandle_wifi,      NULL, "WIFI.on",        DFL_WIFI_ON },
+    { "Restart",      mhandle_restart,   NULL, NULL,             false },
+    { "FW upgrade",   mhandle_fwupgrade, NULL, NULL,             false },
+    { "Shut down",    mhandle_shutdown,  NULL, NULL,             false }
 };
-static int nitems = 9; 
+static int nitems = 7; 
 
 
 
 /*********************************************************
- * Show a menu with one item highlighted
- * items is an array of strings of max length 4. 
+ * Show a menu with one item highlighted.
+ * Each row shows its current state on the right: the active
+ * role for the profile item, on/off for the switches.
  *********************************************************/
 
 #define MIN(x,y) (x<y ? x : y)
@@ -103,18 +98,24 @@ static void menu_show(int st, int sel)
     disp_box(4, sel*11+4, 97+14, 12, true);
     
     int i;
-    char item[32];
-    bool on = false; 
+    const bool igate = (bool) GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON);
     
-    for (i=0; i < MIN(nitems, MAX_VISIBLE); i++) {
-        if (items[st+i].mc_param != NULL) 
-           on = (bool) GET_BOOL_PARAM(items[st+i].mc_param, items[st+i].mc_dfl);
+    for (i=0; i < MIN(nitems-st, MAX_VISIBLE); i++) {
+        const MenuCommand* it = &items[st+i];
+        const char* state = "";
+        bool on = false;
         
-        sprintf(item, "%s  %s", items[st+i].mc_name, 
-            (items[st+i].mc_param==NULL ? "" : (!on ? "On" : "Off")));
+        if (it->mc_func == mhandle_profile)
+            state = igate ? "iGate" : "Tracker";
+        else if (it->mc_param != NULL) {
+            on = (bool) GET_BOOL_PARAM(it->mc_param, it->mc_dfl);
+            state = on ? "on" : "off";
+        }
         
-         int ypos = 6+i*11;
-         disp_writeText(7, ypos, item); 
+        int ypos = 6+i*11;
+        disp_writeText(7, ypos, it->mc_name); 
+        if (state[0] != '\0')
+            disp_writeText(113 - disp_textWidth(state), ypos, state);
     }
     disp_flush();
 }
@@ -182,8 +183,7 @@ void menu_end()
 
 
 /****************************************************
- * Thread that periodically update display and turn
- * off/on igate or digipeater.
+ * Thread that keeps the status screen current.
  ****************************************************/
  // FIXME Move to ui.c and rename to service Thread
  
@@ -314,22 +314,14 @@ static void mhandle_send(void* x) {
     tracker_posReport(); 
 }
 
-static void mhandle_igate(void* x) {
-    bool isOn = GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON);
-    set_byte_param("IGATE.on", !isOn);
-    igate_activate( !isOn ); 
-}
-
-static void mhandle_digi(void* x) {
-    bool isOn = GET_BOOL_PARAM("DIGIPEATER.on", DFL_DIGIPEATER_ON); 
-    set_byte_param("DIGIPEATER.on", !isOn); 
-    digipeater_activate( !isOn ); 
-}
-
-static void mhandle_softAp(void* x) {
-    bool isOn = GET_BOOL_PARAM("SOFTAP.on", DFL_SOFTAP_ON);
-    set_byte_param("SOFTAP.on", !isOn);
-    wifi_enable_softAp( !isOn ); 
+/* The role is one setting: enabling one profile disables the other, so the
+ * box is always exactly one of the two. hdl_* is the same path the shell
+ * command and the web API use. */
+static void mhandle_profile(void* x) {
+    if (GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON))
+        hdl_tracker(true);
+    else
+        hdl_igate(true);
 }
 
 static void mhandle_tracklog(void* x) {
@@ -346,12 +338,6 @@ static void mhandle_tracklog(void* x) {
         tracklog_post_start(); 
     }    
 }
-
-static void mhandle_encrypt(void* x) {
-    bool isOn = GET_BOOL_PARAM("CRYPTO.on", DFL_CRYPTO_ON);
-    set_byte_param("CRYPTO.on", !isOn);
-}
-
 
 static void mhandle_wifi(void* x) {
     bool isOn = GET_BOOL_PARAM("WIFI.on", DFL_WIFI_ON);

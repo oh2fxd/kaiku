@@ -9,6 +9,8 @@ uint32_t tracker_posReports();
 void tracker_setGate(FBQ* gt);
 void tracker_on(void);
 void tracker_off(void);
+/* Enable the tracker role; clears IGATE.on. Never both roles at once. */
+void hdl_tracker(bool on);
 void tracker_posReport(void);
 void tracker_init(FBQ* q);
 void tracker_addObject(void);

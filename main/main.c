@@ -30,6 +30,7 @@
 #include "igate.h"
 #include "trackstore.h"
 #include "gui.h"
+#include "stations.h"
 #include "restapi.h"
 #include "encryption.h"
 
@@ -309,6 +310,7 @@ void app_main()
     time_init(); 
     wifi_init();
     fatfs_init();
+    stations_init();     /* needs the storage filesystem mounted */
     rest_start(HTTP_PORT, HTTPS_PORT, "/");
     ui_init();
     batt_init(); // Move this first? Move i2c initialization out of display code

@@ -35,6 +35,7 @@
 #include "tracklogger.h"
 #include "encryption.h"
 #include "gui.h"
+#include "stations.h"
 #include "gps.h"
 
 #define JSON_FLOAT(root, id) ((float) JSON_GETITEM(root, id, double, 0))
@@ -504,21 +505,58 @@ static esp_err_t misc_put_handler(httpd_req_t *req)
 
 /******************************************************************
  *   GET handler for recent received packets (RX history)
+ *
+ *   "stations" is the heard-station list (one row per callsign,
+ *   newest first, persisted on the storage partition). "frames" is
+ *   the raw ring buffer of the last received frames.
  ******************************************************************/
 
 static esp_err_t rxhist_handler(httpd_req_t *req) {   
     rest_cors_enable(req);
     CHECK_AUTH(req);
   
-    cJSON *root = cJSON_CreateArray();
-    rx_rec_t rec[RX_HIST_MAX];
+    cJSON *root = cJSON_CreateObject();
+
+    /* Static, not stack: two of these arrays are larger than the HTTP task
+     * stack. The server serialises handler calls, so this is safe. */
+    static station_rec_t st[STATIONS_MAX];
+    int ns = stations_get(st, STATIONS_MAX);
+    bool fixed = gps_is_fixed();
+    posdata_t own;
+    if (fixed)
+        own = *gps_get_pos();
+
+    cJSON *stations = cJSON_AddArrayToObject(root, "stations");
+    for (int i = 0; i < ns; i++) {
+        cJSON *obj = cJSON_CreateObject();
+        cJSON_AddStringToObject(obj, "call", st[i].call);
+        cJSON_AddNumberToObject(obj, "t", (double) st[i].t);
+        cJSON_AddNumberToObject(obj, "rssi", st[i].rssi);
+        cJSON_AddNumberToObject(obj, "count", st[i].count);
+        if (st[i].has_pos) {
+            posdata_t there;
+            memset(&there, 0, sizeof(there));
+            there.latitude = st[i].lat;
+            there.longitude = st[i].lon;
+            cJSON_AddNumberToObject(obj, "lat", st[i].lat);
+            cJSON_AddNumberToObject(obj, "lon", st[i].lon);
+            if (fixed) {
+                cJSON_AddNumberToObject(obj, "dist", gps_distance(&own, &there));
+                cJSON_AddNumberToObject(obj, "brg", gps_bearing(&own, &there));
+            }
+        }
+        cJSON_AddItemToArray(stations, obj);
+    }
+
+    cJSON *frames = cJSON_AddArrayToObject(root, "frames");
+    static rx_rec_t rec[RX_HIST_MAX];
     int n = rxhist_get(rec, RX_HIST_MAX);
     for (int i = 0; i < n; i++) {
         cJSON *obj = cJSON_CreateObject();
         cJSON_AddNumberToObject(obj, "t", (double) rec[i].t);
         cJSON_AddNumberToObject(obj, "rssi", rec[i].rssi);
         cJSON_AddStringToObject(obj, "frame", rec[i].frame);
-        cJSON_AddItemToArray(root, obj);
+        cJSON_AddItemToArray(frames, obj);
     }
     return rest_JSON_send(req, root);
 }

@@ -44,6 +44,7 @@
 #include "aprs.h"
 #include "gps.h"
 #include "aprs_pos.h"
+#include "stations.h"
 
 #define TAG "splash"
 
@@ -346,6 +347,7 @@ static void splash_rx_task(void* arg)
             ax25_frame2str(str, sizeof(str), &frame);
             int rssi = radio_getRssi();
             hist_add(str, rssi);
+            stations_heard(str, rssi);
             splash_rx(str, rssi);
         }
         fbuf_release(&frame);

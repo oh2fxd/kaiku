@@ -167,46 +167,34 @@ function stopRxRefresh() {
   if (rxTimer) { clearInterval(rxTimer); rxTimer = null; }
 }
 
-/* Split a TNC2 frame: SRC>DST[,DIGI*]:payload */
-function splitFrame(f) {
-  const i = f.indexOf(':');
-  const hdr = i < 0 ? f : f.slice(0, i);
-  const info = i < 0 ? '' : f.slice(i + 1);
-  const gt = hdr.indexOf('>');
-  const src = gt < 0 ? hdr : hdr.slice(0, gt);
-  const rest = gt < 0 ? '' : hdr.slice(gt + 1);
-  const comma = rest.indexOf(',');
-  return {
-    src,
-    dst: comma < 0 ? rest : rest.slice(0, comma),
-    path: comma < 0 ? '' : rest.slice(comma + 1),
-    info
-  };
-}
-
 function clock(t) {
   if (!t) return '--:--:--';
   return new Date(t * 1000).toTimeString().slice(0, 8);
 }
 
+function distance(r) {
+  if (r.dist === undefined || r.dist === null) return '&#8212;';
+  return r.dist < 1000 ? r.dist + ' m' : (r.dist / 1000).toFixed(1) + ' km';
+}
+
 async function rxRows() {
-  const rows = await AT.get('/api/rx');
-  if (!rows || !rows.length)
-    return '<p class="hint">Nothing received yet. Frames show up here as they arrive.</p>';
-  return '<table class="rx"><thead><tr><th>Time</th><th>Station</th><th>Frame</th><th>RSSI</th></tr></thead><tbody>' +
-    rows.map(r => {
-      const c = splitFrame(r.frame || '');
-      return '<tr><td class="nw">' + esc(clock(r.t)) + '</td>' +
-        '<td class="nw">' + esc(c.src) + ' &#8250; ' + esc(c.dst) +
-        (c.path ? '<br><em>via ' + esc(c.path) + '</em>' : '') + '</td>' +
-        '<td class="info">' + esc(c.info) + '</td>' +
-        '<td class="nw">' + esc(r.rssi) + '</td></tr>';
-    }).join('') + '</tbody></table>';
+  const data = await AT.get('/api/rx');
+  const rows = (data && data.stations) || [];
+  if (!rows.length)
+    return '<p class="hint">Nothing heard yet. Stations appear here as their packets arrive.</p>';
+  return '<table class="rx"><thead><tr><th>Time</th><th>Station</th><th>Distance</th><th>RSSI</th><th>Packets</th></tr></thead><tbody>' +
+    rows.map(r =>
+      '<tr><td class="nw">' + esc(clock(r.t)) + '</td>' +
+      '<td class="nw">' + esc(r.call) + '</td>' +
+      '<td class="nw">' + distance(r) + '</td>' +
+      '<td class="nw">' + esc(r.rssi) + '</td>' +
+      '<td class="nw">' + esc(r.count) + '</td></tr>'
+    ).join('') + '</tbody></table>';
 }
 
 async function viewRx(v) {
-  v.innerHTML = '<h2>Received packets</h2>' +
-    '<p class="hint">Last 16 frames, newest first.</p>' +
+  v.innerHTML = '<h2>Heard stations</h2>' +
+    '<p class="hint">Last 50 stations, newest first. A station is updated in place when it is heard again.</p>' +
     '<div id="rxbox" class="card">' + await rxRows() + '</div>';
   stopRxRefresh();
   rxTimer = setInterval(async () => {
