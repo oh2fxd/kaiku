@@ -8,13 +8,11 @@
 **Kaiku** is this fork's name for an APRS platform built on the ESP32-S3, a
 GNSS receiver, a small display and a VHF/UHF radio module. The same firmware
 runs in one of two **profiles** - `iGate` or `Tracker` - and can use WiFi and
-the internet when available. The digipeater is not a profile: it is an
-independent function (`digi on`) that can be enabled in either profile, and
-also works with both of them switched off.
+the internet when available. The role is the only mode: one profile at a time,
+switchable from the panel menu or the web UI.
 
-"Kaiku" is Finnish for *echo*: a beacon is your position echoing outward, and
-the digipeaters echo it further. It is not a place, a region or a role - the
-profile decides what the device does.
+"Kaiku" is Finnish for *echo*: a beacon is your position echoing outward. It is
+not a place, a region or a role - the profile decides what the device does.
 
 ## Building and first start
 
@@ -129,13 +127,15 @@ Many features are fairly complete now. The following features are implemented:
   an ordered list of APs to try. It can also function as its own access point.
 * Webserver/REST API for web-apps. Secured using TLS and HMAC based authentication.
 * Automatic generation of certificate (self-signed and CSR). 
-* OLED display, status screens and menu. Use buttons to operate.
+* OLED display, status screens and a rotary-encoder menu that switches between
+  the iGate and tracker profiles. Use the knob and its push button to operate.
 * Sending and receiving of APRS packets. Tracking, smart beaconing.
 * Strong encryption of APRS packets (optional).
 * Add highly compressed earlier position reports to packets. This can improve trails significantly.
   See [how this is done here](http://idl.iscram.org/files/oyvindhanssen/2021/2350_OyvindHanssen2021.pdf). 
-* Digipeater and igate. 
-* TX and RX splash screens on the display, and an RX history in the web UI.
+* iGate and tracker profiles, one at a time.
+* TX and RX splash screens on the display, and a persistent heard-station list
+  (time, callsign, distance, RSSI, packet count) in the web UI.
 * A small built-in web UI (plain HTML/JS, ~20 kB) served from the device.
 * Automatic management and information on battery and charging.
 * Track logging. Store positions in flash memory e.g. every 5 seconds and upload to a REST
@@ -163,7 +163,6 @@ that are active are drawn:
 | flag | meaning |
 |------|---------|
 | `g`  | WiFi is connected **and** the APRS-IS iGate is enabled |
-| `d`  | digipeater is enabled |
 | `F`  | the GNSS has a fix. A stored/static position does **not** light it |
 | `c`  | payload encryption is enabled (a crypto key is set) |
 
@@ -190,23 +189,44 @@ rotating screens resume:
 
 The splash gives way to the incoming-message popup, which always wins.
 
-### RX history in the web UI
+### Menu
+
+A long press on the encoder opens the menu; turn to move, press to select.
+Every row shows its current state on the right, so the menu always says what
+the device is doing:
+
+| row | shows | action |
+|-----|-------|--------|
+| `Role` | `iGate` or `Tracker` | switches to the other profile; one is always on |
+| `Send pos` | - | sends a position report now |
+| `Track log` | `on` / `off` | toggles track logging |
+| `WiFi` | `on` / `off` | toggles WiFi |
+| `Restart` | - | reboots |
+| `FW upgrade` | - | runs the OTA update |
+| `Shut down` | - | powers the board off (PMU); PWR starts it again |
+
+### Heard stations in the web UI
 
 The **iGate** tab fills in the APRS-IS passcode from the user callsign (the
 standard 15-bit hash, SSID ignored), so it does not have to be looked up by
 hand. The field remains editable.
 
-The **RX** tab of the built-in web UI lists the last 16 frames that were
-received: time, stations, digipeater path, payload and RSSI. It refreshes every
-5 seconds. The data comes from `GET /api/rx`, which uses the same HMAC
-authentication as the rest of the API.
+The **Heard** tab of the built-in web UI lists the last 50 stations heard, one
+row per callsign, newest first: time of the last packet, callsign, distance and
+bearing from the current GPS fix, RSSI and how many packets were heard from
+that station. Hearing a station again updates its row in place instead of
+adding a duplicate; distance is blank when either side has no position. The
+list is stored on the storage partition as `stations.csv` and survives reboot,
+OTA and webapp flashes. It refreshes every 5 seconds, and the data comes from
+`GET /api/rx`, which returns the station list together with the raw ring of
+the last received frames.
 
 ## REST API and security
 A REST API is provided for external apps (typically). It mainly has methods for reading and updating settings. A strong authentication scheme based on SHA256 HMAC is used. A web-browser-based client is also under development and the tracker support CORS to allow clients have origins other than the tracker itself.
 
 The [web-client source code is here](https://github.com/Hamlabs/ArcticTracker-Webapp): It is contained in the tracker itself to allow configuration using the softAP mode. A smartphone app is under way. 
 
-This tree ships its own small web app in `webapp/` instead of that one. It is plain HTML, CSS and Javascript with no framework and no build step (about 20 kB), it deliberately leaves out the digipeater and the OTA/track-log settings (those remain in the shell), it covers Status, RX, Tracker, iGate and WiFi, and `idf.py build` packs it into the *webapp* partition, so `idf.py flash` updates firmware and UI together. The upstream Hamlabs client still works against the same REST API.
+This tree ships its own small web app in `webapp/` instead of that one. It is plain HTML, CSS and Javascript with no framework and no build step (about 20 kB), it deliberately leaves out the OTA and track-log settings (those remain in the shell), it covers Status, Heard, Tracker, iGate and WiFi, and `idf.py build` packs it into the *webapp* partition, so `idf.py flash` updates firmware and UI together. The upstream Hamlabs client still works against the same REST API.
 
 The REST API is **open on the local network**: no API key, no login, no HMAC header. The upstream HMAC scheme and the `API.KEY` parameter still exist in the code, but nothing requires them. This is a shack appliance — do not forward its port to the internet.
 
