@@ -168,6 +168,28 @@ static void igate_beacon(void* arg)
 }
 
 
+/***************************************************************************
+ * Send the stored position to APRS-IS now (panel menu, iGate profile).
+ * Nothing goes on the radio: this is the same frame the periodic beacon
+ * would send.
+ ***************************************************************************/
+
+bool igate_send_position(void)
+{
+    if (!_igate_run)
+        return false;
+    char line[FRAME_LEN];
+    int n = igate_beacon_frame(line, sizeof(line) - 3);
+    if (n <= 0)
+        return false;
+    line[n] = '\r';
+    line[n + 1] = '\n';
+    inet_write(line, n + 2);
+    ESP_LOGI(TAG, "Own position uploaded to APRS-IS (manual)");
+    return true;
+}
+
+
 /*******************************************
  * Igate main thread. 
  *  connect to aprs-is server

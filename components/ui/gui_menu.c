@@ -311,7 +311,17 @@ void gui_welcome()
  **********************************************************/
 
 static void mhandle_send(void* x) {
-    tracker_posReport(); 
+    /* The iGate's own position belongs on APRS-IS, never on the radio. Keying
+     * the transmitter from here left the PA on when no frame followed, so the
+     * manual report now takes exactly the path the periodic beacon takes. */
+    if (GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON)) {
+        if (igate_send_position())
+            blipUp();
+        else
+            blipDown();
+    }
+    else
+        tracker_posReport();
 }
 
 /* The role is one setting: enabling one profile disables the other, so the

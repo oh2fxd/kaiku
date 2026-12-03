@@ -9,3 +9,5 @@
  void hdl_igate(bool on);
  void igate_init(void);
  void igate_login(char* user, uint16_t pass, char* filter);
+ /* Upload the stored position to APRS-IS on demand; false if not connected. */
+ bool igate_send_position(void);
