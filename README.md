@@ -189,6 +189,14 @@ rotating screens resume:
 
 The splash gives way to the incoming-message popup, which always wins.
 
+### All of it at once
+
+[![The panel: boot screen, the nine status screens, TX and RX splashes, and the menu](doc/img/panel-mosaic.png)](doc/img/panel-mosaic.png)
+
+*Boot, the nine status screens, the TX and RX splashes, and the menu. Produced by
+running the firmware's own display code on a workstation - the same drawing code,
+fonts and layout, with stand-in values for position, battery and heard stations.*
+
 ### Menu
 
 A long press on the encoder opens the menu; turn to move, press to select.
