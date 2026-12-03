@@ -305,7 +305,7 @@ position — is replaced by the documentation placeholders (`N0CALL`,
 
 | Status | RX history |
 | :---: | :---: |
-| [![Status tab: firmware version, battery, heap, filesystem and MAC](doc/img/web-tracker-status.png)](doc/img/web-tracker-status.png) | [![RX tab: last received frames with RSSI](doc/img/web-tracker-rx.png)](doc/img/web-tracker-rx.png) |
+| [![Status tab: firmware version, battery, heap, filesystem and MAC](doc/img/web-tracker-status.png)](doc/img/web-tracker-status.png) | [![Heard tab: the 50 stations heard last, with distance, RSSI and packet count](doc/img/web-tracker-rx.png)](doc/img/web-tracker-rx.png) |
 | **Tracker** | **WiFi** |
 | [![Tracker tab: callsign, station symbol, path and beacon timing](doc/img/web-tracker-aprs.png)](doc/img/web-tracker-aprs.png) | [![WiFi tab: soft-AP settings and stored networks](doc/img/web-tracker-wifi.png)](doc/img/web-tracker-wifi.png) |
 
