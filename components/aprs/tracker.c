@@ -22,6 +22,7 @@
 #include "config.h"
 #include "ax25.h"
 #include "hdlc.h"
+#include "afsk.h"
 #include "system.h"
 #include "ui.h"
 #include "radio.h"
@@ -236,6 +237,7 @@ static void tracker(void* arg)
         }
     }
     gps_off();
+    afsk_rx_disable();
     if (!TRACKER_TRX_ONDEMAND)
         radio_release();
     trackert = NULL;
@@ -266,9 +268,16 @@ void tracker_init(FBQ *q)
 
 void tracker_on() 
 {
-    if (trackert == NULL)
+    if (trackert == NULL) {
+        /* A tracker also listens. The heard-station list, the receive splash
+         * and the Heard tab all come from the AFSK decoder, and
+         * afsk_rx_start() is a no-op while the decoder is not enabled - which
+         * is why a box in tracker profile used to hear nothing at all even
+         * though the radio was already on for transmitting. */
+        afsk_rx_enable();
         xTaskCreatePinnedToCore(&tracker, "APRS Tracker", 
             STACK_TRACKER, NULL, NORMALPRIO, &trackert, CORE_TRACKER);
+    }
 }
 
 
