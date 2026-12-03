@@ -29,6 +29,7 @@
 #include "config.h"
 #include "esp_flash.h"
 #include "restapi.h"
+#include "aprs.h"
 #include "digipeater.h"
 #include "igate.h"
 #include "tracker.h"
@@ -195,6 +196,8 @@ static esp_err_t aprs_put_handler(httpd_req_t *req)
     set_str_param("DIGIPATH", buf);
     
     set_str_param("SYMBOL",   JSON_STR(root, "symbol"));
+    /* Remember the pair for the profile that is active right now. */
+    profile_identity_sync();
     set_str_param("REP.COMMENT",  JSON_STR(root, "comment"));
     /* Static position: apply immediately so distance/bearing on the RX
      * splash works without a reboot. 0/0 clears it. */
@@ -320,12 +323,18 @@ static esp_err_t digi_put_handler(httpd_req_t *req)
     digipeater_activate(digiOn);
     
     /* One profile at a time: the iGate profile wins when it is selected, and
-     * selecting it disables the tracker (hdl_igate does that). */
+     * selecting it disables the tracker (hdl_igate does that). The role
+     * handlers also swap in the profile's own callsign, symbol and position
+     * source, so this works without a reboot. */
     bool igateOn = JSON_BOOL(root, "igateOn");
-    set_byte_param("IGATE.on", igateOn);
-    set_byte_param("TRACKER.on", !igateOn);
-    tracker_off();
-    igate_activate(igateOn); 
+    if (igateOn) {
+        set_byte_param("IGATE.on", 1);
+        hdl_igate(true);
+    }
+    else {
+        set_byte_param("TRACKER.on", 1);
+        hdl_tracker(true);
+    }
     
     cJSON_Delete(root);
     httpd_resp_sendstr(req, "PUT digi/igate settings successful");

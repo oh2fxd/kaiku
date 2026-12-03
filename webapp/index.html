@@ -67,6 +67,24 @@ header {
 .brand { font-weight: 650; font-size: 17px; letter-spacing: -.01em; }
 .dev { flex: 1; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* profile switch: the box runs one profile, the other one is greyed */
+.roles { display: flex; gap: 2px; flex: 0 0 auto; padding: 2px; background: var(--line); border-radius: 999px; }
+.roles button {
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.roles button.on { background: var(--accent); color: var(--accent-fg); cursor: default; }
+.roles button:disabled { opacity: .6; cursor: progress; }
+nav button.idle { color: var(--muted); opacity: .55; }
+nav button.idle:hover { opacity: 1; }
+
 nav {
   display: flex;
   gap: 4px;
@@ -273,6 +291,10 @@ dialog .row { margin-bottom: 0; justify-content: flex-end; }
 <header>
   <span class="brand">Kaiku</span>
   <span id="dev" class="dev"></span>
+  <div class="roles" id="roles" role="group" aria-label="Profile">
+    <button type="button" data-role="Tracker">Tracker</button>
+    <button type="button" data-role="iGate">iGate</button>
+  </div>
 </header>
 <nav id="nav">
   <button data-tab="status" class="on">Status</button>

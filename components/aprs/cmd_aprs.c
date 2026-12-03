@@ -35,6 +35,7 @@
 #include "lora1268.h"
 #include "aprs.h"
 #include "encryption.h"
+#include "gps.h"
 
 
 void   register_aprs(void);
@@ -236,7 +237,49 @@ void hdl_rxfreq(int32_t freq) {
 
 extern void cert_generate(void);
 
+/* ------------------------------------------------------------------
+ * Identity per profile
+ * A box runs as tracker or as iGate, and the two roles nearly always use
+ * different SSIDs.  MYCALL and SYMBOL stay the parameters that the rest of
+ * the firmware reads; the inactive profile's pair is kept in TRACKER.* and
+ * IGATE.* and swapped in when the role changes, so a switch never leaves
+ * the new profile beaconing with the old one's callsign.
+ * ------------------------------------------------------------------ */
+
+static bool igate_profile(void) {
+    return GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON);
+}
+
+/* Current MYCALL/SYMBOL belong to whichever profile is active. */
+void profile_identity_sync(void) {
+    char buf[12];
+    bool ig = igate_profile();
+    get_str_param("MYCALL", buf, 10, "");
+    set_str_param(ig ? "IGATE.CALL" : "TRACKER.CALL", buf);
+    get_str_param("SYMBOL", buf, 3, "");
+    set_str_param(ig ? "IGATE.SYMBOL" : "TRACKER.SYMBOL", buf);
+}
+
+/* Load the active profile's identity, unless it has never been set. */
+static void identity_use_profile(void) {
+    char val[12], cur[12];
+    bool ig = igate_profile();
+    get_str_param(ig ? "IGATE.CALL" : "TRACKER.CALL", val, 10, "");
+    get_str_param("MYCALL", cur, 10, "");
+    if (val[0] && strcmp(val, cur) != 0)
+        set_str_param("MYCALL", val);
+    get_str_param(ig ? "IGATE.SYMBOL" : "TRACKER.SYMBOL", val, 3, "");
+    get_str_param("SYMBOL", cur, 3, "");
+    if (val[0] && strcmp(val, cur) != 0)
+        set_str_param("SYMBOL", val);
+}
+
+static void hdl_symbol(void) {
+    profile_identity_sync();
+}
+
 void hdl_mycall() {
+    profile_identity_sync();
     cert_generate();
     printf("NOTE: Callsign/certificate changed. Reboot is recommended\n");
 }
@@ -270,6 +313,10 @@ void hdl_tracker(bool on) {
     if (on) {
         set_byte_param("IGATE.on", 0);
         igate_activate(false);
+        /* The tracker takes its position from GNSS, the iGate from the
+         * stored static position; switch the source with the profile. */
+        gps_set_static_only(false);
+        identity_use_profile();
         tracker_on();
     }
     else
@@ -284,6 +331,9 @@ void hdl_igate(bool on) {
     if (on) {
         set_byte_param("TRACKER.on", 0);
         tracker_off();
+        gps_set_static_only(true);
+        gps_getstored();
+        identity_use_profile();
     }
     igate_activate(on);
 }
@@ -322,8 +372,13 @@ CMD_STR_SETTING    (_param_trklogurl, "TRKLOG.URL",   64, DFL_TRKLOG_URL,   REGE
 CMD_STR_SETTING    (_param_serverkey, "TRKLOG.KEY",   128, "",              NULL);
 CMD_STR_SETTING_H  (_param_cryptkey,  "CRYPTO.KEY",   128, DFL_CRYPTO_KEY,  NULL, hdl_sec);
 
-CMD_STR_SETTING  (_param_symbol,     "SYMBOL",       3,  DFL_SYMBOL,       REGEX_APRSSYM);
+CMD_STR_SETTING_H  (_param_symbol,   "SYMBOL",       3,  DFL_SYMBOL,       REGEX_APRSSYM, hdl_symbol);
 CMD_STR_SETTING  (_param_osym,       "OBJ.SYMBOL",   3,  DFL_OBJ_SYMBOL,   REGEX_APRSSYM);
+/* Per-profile identity, swapped in by hdl_tracker/hdl_igate. */
+CMD_USTR_SETTING (_param_trkcall,    "TRACKER.CALL",   10, "", REGEX_AXADDR);
+CMD_USTR_SETTING (_param_igcall,     "IGATE.CALL",     10, "", REGEX_AXADDR);
+CMD_STR_SETTING  (_param_trksym,     "TRACKER.SYMBOL",  3, "", REGEX_APRSSYM);
+CMD_STR_SETTING  (_param_igsym,      "IGATE.SYMBOL",    3, "", REGEX_APRSSYM);
 CMD_STR_SETTING  (_param_oid,        "OBJ.ID",       10, DFL_OBJ_ID,       REGEX_AXADDR);
 CMD_STR_SETTING  (_param_comment,    "REP.COMMENT",  40, DFL_REP_COMMENT,  NULL);
 CMD_STR_SETTING  (_param_igate_host, "IGATE.HOST",   64, DFL_IGATE_HOST,   REGEX_HOSTNAME);
@@ -401,6 +456,10 @@ void register_aprs()
     ADD_CMD("mycall",     &_param_mycall,      "My callsign", "[<callsign>]");
     ADD_CMD("digipath",   &_param_digipath,    "APRS Digipeater path", "[<addr>, ...]");
     ADD_CMD("symbol",     &_param_symbol,      "APRS symbol (sym-table symbol)", "[<T><S>]");
+    ADD_CMD("trkcall",    &_param_trkcall,     "Callsign used by the tracker profile", "[<callsign>]");
+    ADD_CMD("igcall",     &_param_igcall,      "Callsign used by the iGate profile", "[<callsign>]");
+    ADD_CMD("trksym",     &_param_trksym,      "APRS symbol used by the tracker profile", "[<T><S>]");
+    ADD_CMD("igsym",      &_param_igsym,       "APRS symbol used by the iGate profile", "[<T><S>]");
     ADD_CMD("osymbol",    &_param_osym,        "APRS symbol for objects (sym-table symbol)", "[<T><S>]");
     ADD_CMD("objectid",   &_param_oid,         "ID prefix for object reports", "<str>");
     ADD_CMD("comment",    &_param_comment,     "APRS posreport comment", "[<text>]");

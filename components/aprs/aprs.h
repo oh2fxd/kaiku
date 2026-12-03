@@ -50,4 +50,8 @@ void hdlc_unsubscribe_txmon(uint8_t i);
 void msg_init();
 void msg_activate(bool m);
 
+/* Keep the active profile's own callsign and symbol (TRACKER.* / IGATE.*)
+ * in step with MYCALL and SYMBOL. Called whenever either one changes. */
+void profile_identity_sync(void);
+
 #endif

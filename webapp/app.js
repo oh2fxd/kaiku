@@ -18,21 +18,75 @@ let tab = 'status';
 
 const AT_ROLE = 'at_role';
 
-function showRole(role) {
+/* The profile is a switch in the header: exactly one of Tracker and iGate is
+ * on, the other button and its tab are greyed out. Clicking one selects that
+ * profile on the device and then opens its settings tab. */
+let role = 'Tracker';
+
+function applyRole(next) {
+  role = next === 'iGate' ? 'iGate' : 'Tracker';
   document.title = 'Kaiku ' + role;
   const b = document.querySelector('header .brand');
   if (b) b.textContent = 'Kaiku ' + role;
+  document.querySelectorAll('#roles button').forEach(btn =>
+    btn.classList.toggle('on', btn.dataset.role === role));
+  /* The Tracker and iGate tabs belong to a profile; the idle one is dimmed. */
+  document.querySelectorAll('#nav button').forEach(btn => {
+    const own = btn.dataset.tab === 'aprs' ? 'Tracker'
+      : btn.dataset.tab === 'igate' ? 'iGate' : null;
+    btn.classList.toggle('idle', !!own && own !== role);
+  });
   localStorage.setItem(AT_ROLE, role);
 }
 
-showRole(localStorage.getItem(AT_ROLE) || 'Tracker');
+applyRole(localStorage.getItem(AT_ROLE) || 'Tracker');
+
+/* The line under the title follows the active profile's identity. */
+async function refreshDev() {
+  try {
+    const [a, info] = await Promise.all([AT.get('/api/aprs'), AT.get('/api/info')]);
+    $('dev').textContent = a.mycall + ' \u00b7 ' + info.version;
+  } catch (e) {
+    /* cosmetic only; the status view sets the same line */
+  }
+}
 
 async function syncRole() {
   try {
     const d = await AT.get('/api/digi');
-    showRole(d.igateOn ? 'iGate' : 'Tracker');
+    applyRole(d.igateOn ? 'iGate' : 'Tracker');
   } catch (e) {
     /* keep the cached role; a failure here is a request/auth error only */
+  }
+}
+
+/* PUT /api/digi rewrites every field in the object, so the current settings
+ * are read back and only the profile bit is changed. */
+let switching = false;
+
+async function setRole(next) {
+  if (switching) return;
+  if (next === role) {
+    await select(next === 'iGate' ? 'igate' : 'aprs');
+    return;
+  }
+  const buttons = document.querySelectorAll('#roles button');
+  switching = true;
+  buttons.forEach(b => { b.disabled = true; });
+  try {
+    const d = await AT.get('/api/digi');
+    d.igateOn = next === 'iGate' ? 1 : 0;
+    await AT.put('/api/digi', d);
+    applyRole(next);
+    await refreshDev();
+    toast(next + ' profile on');
+    await select(next === 'iGate' ? 'igate' : 'aprs');
+  } catch (e) {
+    fail(e);
+    await syncRole();
+  } finally {
+    switching = false;
+    buttons.forEach(b => { b.disabled = false; });
   }
 }
 
@@ -311,14 +365,13 @@ function mountMap(lat, lon) {
 async function viewAprs(v) {
   const d = await AT.get('/api/aprs');
   const fields = symbolFields(d.symbol);
-  v.innerHTML = '<h2>Station</h2>' + formHTML(fields, d) + saveBar();
+  v.innerHTML = '<h2>Station</h2>' +
+    '<p class="hint">Callsign, symbol and beaconing for the tracker profile.</p>' +
+    formHTML(fields, d) + saveBar();
   await withSave(fields, d, '/api/aprs', true);
 }
 
 const IGATE_FIELDS = [
-  { id: 'igateOn', label: 'Profile', type: 'boolsel',
-    opts: [['0', 'Tracker'], ['1', 'iGate']],
-    hint: 'A box runs exactly one profile. Reboot to start the other one.' },
   { id: 'igtrackOn', label: 'Gate own reports', type: 'bool' },
   { id: 'server', label: 'Server', extra: 'autocapitalize="none"' },
   { id: 'port', label: 'Port', type: 'num' },
@@ -341,11 +394,20 @@ function aprsPasscode(call) {
 }
 
 /* The iGate reports its static position to APRS-IS (IGATE.BEACON) and has no
- * GNSS, so the map lives here. The tracker takes its position from GNSS. */
+ * GNSS, so the map lives here. The tracker takes its position from GNSS.
+ * The callsign and symbol are the iGate's own: the firmware keeps a separate
+ * pair per profile, so switching roles never changes the other one. */
 async function viewIgate(v) {
   const [d, a] = await Promise.all([AT.get('/api/digi'), AT.get('/api/aprs')]);
-  showRole(d.igateOn ? 'iGate' : 'Tracker');
-  v.innerHTML = '<h2>iGate</h2>' + formHTML(IGATE_FIELDS, d) +
+  applyRole(d.igateOn ? 'iGate' : 'Tracker');
+  const idFields = [
+    { id: 'mycall', label: 'Callsign', extra: 'autocapitalize="characters"' },
+    symbolFields(a.symbol).find(f => f.id === 'symbol')
+  ];
+  const cur = Object.assign({}, d, { mycall: a.mycall, symbol: a.symbol });
+  v.innerHTML = '<h2>iGate</h2>' +
+    '<p class="hint">This callsign and symbol are used by the iGate profile only.</p>' +
+    formHTML(idFields, cur) + formHTML(IGATE_FIELDS, d) +
     '<p class="hint">Passcode is computed from the APRS-IS user callsign (SSID ignored) when you edit that field.</p>' +
     '<h2>Static position</h2>' +
     '<p class="hint">Beaconed to APRS-IS on this position (no RF). Click the map or type the coordinates.</p>' +
@@ -367,15 +429,24 @@ async function viewIgate(v) {
     const btn = $('save');
     btn.disabled = true;
     try {
-      const form = formRead(IGATE_FIELDS, d);
-      await AT.put('/api/digi', form);
+      /* PUT /api/digi rewrites every field it is given, so start from the
+       * values just read and override only the ones on the form. */
+      const form = formRead(IGATE_FIELDS, cur);
+      await AT.put('/api/digi', Object.assign({}, d, form));
+      const id = formRead(idFields, cur);
       const pos = formRead(POS_FIELDS, a);
+      const identity = id.mycall !== a.mycall || id.symbol !== a.symbol;
       const moved = pos.poslat !== (Number(a.poslat) || 0) ||
                     pos.poslon !== (Number(a.poslon) || 0);
-      if (moved)
-        await AT.put('/api/aprs', Object.assign({}, a, pos));
-      showRole(form.igateOn ? 'iGate' : 'Tracker');
+      if (identity || moved)
+        await AT.put('/api/aprs',
+          Object.assign({}, a, pos, { mycall: id.mycall, symbol: id.symbol }));
       toast('Saved');
+      if (identity) {
+        a.mycall = id.mycall;
+        a.symbol = id.symbol;
+        await refreshDev();
+      }
       if (moved) {
         a.poslat = pos.poslat;
         a.poslon = pos.poslon;
@@ -432,7 +503,19 @@ async function select(name) {
   }
 }
 
-document.querySelectorAll('#nav button').forEach(b => { b.onclick = () => select(b.dataset.tab); });
+document.querySelectorAll('#nav button').forEach(b => {
+  b.onclick = () => {
+    const t = b.dataset.tab;
+    /* Reaching for a profile's tab means using that profile. */
+    if (t === 'aprs' && role !== 'Tracker') return setRole('Tracker');
+    if (t === 'igate' && role !== 'iGate') return setRole('iGate');
+    select(t);
+  };
+});
+
+document.querySelectorAll('#roles button').forEach(b => {
+  b.onclick = () => setRole(b.dataset.role);
+});
 
 (async function boot() {
   try {
