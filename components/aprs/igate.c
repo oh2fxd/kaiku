@@ -139,11 +139,18 @@ static void igate_beacon(void* arg)
             continue;
         }
         uint16_t period = get_u16_param("IGATE.BEACON", DFL_IGATE_BEACON);
-        if (!_igate_run || period == 0) {
+        if (period == 0) {
             elapsed = 0;
             continue;
         }
-        if (++elapsed < period)
+        /* Count while the profile is active, not while the socket happens to
+         * be up. Resetting on every disconnect meant that a link which drops
+         * now and then never completed the full interval, so the station
+         * silently stopped advertising its position. The upload still waits
+         * for a live connection, and is sent on the next minute it is up. */
+        if (elapsed < 1440)
+            elapsed++;
+        if (!_igate_run || elapsed < period)
             continue;
         elapsed = 0;
 
