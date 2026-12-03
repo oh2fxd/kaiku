@@ -103,6 +103,21 @@ void fatfs_unmount_webapp() {
 
 
 /**************************************************
+ *  (Re)mount webapp fs after an OTA write
+ **************************************************/
+
+esp_err_t fatfs_mount_webapp() {
+    esp_err_t err = esp_vfs_fat_spiflash_mount_ro(FATFS_PATH2, FATFS_LABEL2, &fatconf);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to mount FATFS '%s' (%s)", FATFS_LABEL2, esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGI(TAG, "FATFS '%s' mounted at '%s'", FATFS_LABEL2, FATFS_PATH2);
+    return ESP_OK;
+}
+
+
+/**************************************************
  *  Reformat main fs
  **************************************************/
 

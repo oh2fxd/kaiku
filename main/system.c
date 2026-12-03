@@ -288,6 +288,13 @@ esp_err_t webapp_upgrade()
     fatfs_unmount_webapp();
     esp_err_t ret = _download_to_partition(url, WEBAPP_PARTITION_LABEL, cert);
 
+    /* The HTTP file server reads from /webapp on every request, so the
+     * filesystem has to be back in place whether the download worked or
+     * not. Without this a failed update leaves the box answering
+     * "File does not exist" for every file until it is power cycled. */
+    if (fatfs_mount_webapp() != ESP_OK)
+        ESP_LOGE(TAG, "Webapp upgrade: filesystem left unmounted");
+
     free(url);
     free(cert);
 

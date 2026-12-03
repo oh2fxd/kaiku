@@ -67,6 +67,7 @@ void clock_set_interval(gptimer_handle_t clock, uint32_t period);
 #define FATFS_PATH "/files"      /* writable storage partition, mounted by fatfs_init() */
 void fatfs_init();
 void fatfs_unmount_webapp();
+esp_err_t fatfs_mount_webapp();
 void fatfs_format();
 size_t fatfs_size();
 size_t fatfs_free();
