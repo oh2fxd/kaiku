@@ -311,6 +311,19 @@ esp_err_t webapp_upgrade()
  * Upgrade firmware over HTTPS
  ******************************************************************************/
 
+/* The upgrade stops the decoder and switches the radio off before it touches
+ * the network. Nothing else turns them back on if the download fails: the box
+ * keeps answering HTTPS and keeps its APRS-IS session, so it looks healthy
+ * while it hears nobody and gates nothing. Put the receiver back instead of
+ * leaving a deaf iGate behind. */
+static void fw_restore_radio()
+{
+#if !defined(ARCTIC4_UHF)
+    radio_on(true);
+#endif
+}
+
+
 esp_err_t firmware_upgrade()
 { 
     
@@ -332,6 +345,7 @@ esp_err_t firmware_upgrade()
     char* fwcert = malloc(BBUF_SIZE+1);
     if (fwurl==NULL || fwcert==NULL) {
         ESP_LOGW(TAG, "Cannot allocate buffer for certificate or url");
+        fw_restore_radio();
         return ESP_FAIL;
     }
     
@@ -374,6 +388,7 @@ esp_err_t firmware_upgrade()
         beeps("--- -.-");
     } else {
         ESP_LOGE(TAG, "Fw upgrade failed: %s (0x%x)", esp_err_to_name(ret), ret);
+        fw_restore_radio();
         return ESP_FAIL;
     }
     
