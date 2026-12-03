@@ -82,8 +82,7 @@ header {
 }
 .roles button.on { background: var(--accent); color: var(--accent-fg); cursor: default; }
 .roles button:disabled { opacity: .6; cursor: progress; }
-nav button.idle { color: var(--muted); opacity: .55; }
-nav button.idle:hover { opacity: 1; }
+nav button[hidden] { display: none; }
 
 nav {
   display: flex;

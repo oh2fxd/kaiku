@@ -30,11 +30,13 @@ function applyRole(next) {
   if (b) b.textContent = 'Kaiku ' + role;
   document.querySelectorAll('#roles button').forEach(btn =>
     btn.classList.toggle('on', btn.dataset.role === role));
-  /* The Tracker and iGate tabs belong to a profile; the idle one is dimmed. */
+  /* Only the active profile's settings tab exists; the other one is not
+   * reachable from the web UI at all. The only way to change profile is the
+   * switch in the header or the menu on the handheld. */
   document.querySelectorAll('#nav button').forEach(btn => {
     const own = btn.dataset.tab === 'aprs' ? 'Tracker'
       : btn.dataset.tab === 'igate' ? 'iGate' : null;
-    btn.classList.toggle('idle', !!own && own !== role);
+    if (own) btn.hidden = own !== role;
   });
   localStorage.setItem(AT_ROLE, role);
 }
@@ -54,7 +56,13 @@ async function refreshDev() {
 async function syncRole() {
   try {
     const d = await AT.get('/api/digi');
-    applyRole(d.igateOn ? 'iGate' : 'Tracker');
+    const next = d.igateOn ? 'iGate' : 'Tracker';
+    if (next === role) return;
+    /* Changed from the handheld menu: follow it here too. */
+    applyRole(next);
+    await refreshDev();
+    if (tab === 'aprs' || tab === 'igate')
+      await select(next === 'iGate' ? 'igate' : 'aprs');
   } catch (e) {
     /* keep the cached role; a failure here is a request/auth error only */
   }
@@ -522,4 +530,6 @@ document.querySelectorAll('#roles button').forEach(b => {
     await syncRole();
   } catch (e) { /* role is cosmetic; the tabs still work */ }
   await select('status');
+  /* The profile can also be changed from the panel menu. */
+  setInterval(() => { if (!switching) syncRole(); }, 15000);
 })();
