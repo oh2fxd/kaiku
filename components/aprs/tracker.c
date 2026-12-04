@@ -429,9 +429,18 @@ static void report_status(posdata_t* pos)
     /* Create packet header */
     send_header(&packet, false);
     
-    /* status report packet type and timestamp */
+    /* status report packet type and timestamp.
+     *
+     * The status goes out even when there is no position fix (that is what
+     * keeps the station visible while it searches), but pos->timestamp is
+     * only set from a valid RMC fix. Without one it is zero, which formats
+     * as 010000z (1970-01-01) even though the system clock may be perfectly
+     * good from GNSS time or SNTP. Fall back to the system clock. */
     fbuf_putChar(&packet, '>');
-    send_timestamp_z(&packet, pos); 
+    posdata_t stamped = *pos;
+    if (stamped.timestamp == 0)
+        stamped.timestamp = getTime();
+    send_timestamp_z(&packet, &stamped);
 
     /* 
      * Get battery voltage - This should perhaps not be here but in status message or
