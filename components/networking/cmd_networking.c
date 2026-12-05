@@ -18,6 +18,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include "esp_console.h"
 #include "argtable3/argtable3.h"
 #include "system.h" 
@@ -339,7 +340,29 @@ static void _param_sec() {
 CMD_STR_SETTING_H  (_param_cryptkey,  "CRYPTO.KEY",   128, DFL_CRYPTO_KEY,  NULL, &_param_sec);
 CMD_BOOL_SETTING  (_param_wifi,       "WIFI.on",      DFL_WIFI_ON,   &_param_wifi_handler);
 CMD_BOOL_SETTING  (_param_softap,     "SOFTAP.on",    DFL_SOFTAP_ON, &_param_softap_handler);
-CMD_STR_SETTING_H (_param_apikey,     "API.KEY",      128, DFL_API_KEY, NULL, &_param_sec);
+static int _param_apikey(int argc, char **argv)
+{
+    if (argc < 2) {
+        char key[REST_API_KEY_MAX_LEN + 2] = {0};
+        get_str_param("API.KEY", key, sizeof(key), NULL);
+        puts(rest_valid_api_key(key) ? "API key configured" : "API key unset");
+        return 0;
+    }
+
+    if (strcasecmp(argv[1], "reset") == 0) {
+        delete_param("API.KEY");
+    } else {
+        if (!rest_valid_api_key(argv[1])) {
+            puts("ERROR: " REST_API_KEY_RULE);
+            return 1;
+        }
+        set_str_param("API.KEY", argv[1]);
+    }
+    commit_param();
+    sec_init();
+    puts("OK");
+    return 0;
+}
 CMD_STR_SETTING   (_param_apiorig,    "API.ORIGINS",  64,  DFL_API_ORIGINS, NULL);
 CMD_STR_SETTING   (_param_ap_auth,    "SOFTAP.AUTH",  64,  DFL_SOFTAP_PASSWD, NULL);
 CMD_STR_SETTING   (_param_ap_ip,      "SOFTAP.IP",    17,  DFL_SOFTAP_IP, REGEX_IPADDR);

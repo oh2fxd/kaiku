@@ -114,7 +114,7 @@ static void logmon_worker(void *wParam)
             char tbuf[21];
             char monbuf[400];
             int len = sprintf(monbuf, "<165>1 %s %s Arctic_Tracker - - - %s / %s %s\n", datetime2str_iso(tbuf, getTime()), mycall, 
-                   (fbuf_getTag(&frame) == SRC_TRACKER ? "Tx":"Rx"), pktbuf, metabuf);
+                   (frame.tag == SRC_TRACKER || frame.tag == SRC_TRACKER_ALT ? "Tx" : "Rx"), pktbuf, metabuf);
             
             /* Send a log-entry on UDP socket using the log format used for the lora-aprs.live service */
             if (len > 0) {

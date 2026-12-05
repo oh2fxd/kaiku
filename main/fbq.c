@@ -154,18 +154,30 @@ void fbq_clear(FBQ* q)
  *   put a buffer chain into the queue
  ********************************************************/
 
-void fbq_put(FBQ* q, FBUF b)
+static bool put_with_timeout(FBQ *q, FBUF b, TickType_t timeout)
 {
     if (clr)
-        return;
+        return false;
     cond_clear(q->lock);
-    if (sem_down(q->capacity) == pdTRUE) {
+    bool queued = xSemaphoreTake(q->capacity, timeout) == pdTRUE;
+    if (queued) {
         q->cnt++;
-        uint8_t i = (q->index + q->cnt) % q->size; 
-        q->buf[i] = b; 
+        uint8_t i = (q->index + q->cnt) % q->size;
+        q->buf[i] = b;
         sem_up(q->length);
     }
     cond_set(q->lock);
+    return queued;
+}
+
+void fbq_put(FBQ *q, FBUF b)
+{
+    put_with_timeout(q, b, portMAX_DELAY);
+}
+
+bool fbq_try_put(FBQ *q, FBUF b)
+{
+    return put_with_timeout(q, b, 0);
 }
 
 

@@ -304,6 +304,18 @@ dialog .row { margin-bottom: 0; justify-content: flex-end; }
 </nav>
 <main id="view"><p class="hint">Loading&hellip;</p></main>
 <div id="msg"></div>
+<dialog id="login">
+  <form id="login-form" class="grid">
+    <h2>Sign in to Kaiku</h2>
+    <label class="f">
+      <span>API key</span>
+      <input id="login-key" type="password" required autofocus maxlength="127" autocomplete="off">
+    </label>
+    <p class="hint">Set the key with <code>api-key</code> in the device’s USB console.</p>
+    <p id="login-error" class="err" role="status"></p>
+    <button class="primary" type="submit">Sign in</button>
+  </form>
+</dialog>
 
 
 <script src="net.js"></script>

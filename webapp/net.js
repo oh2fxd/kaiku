@@ -1,13 +1,15 @@
-/* Kaiku REST client.
- *
- * The firmware's REST API is open on the local network (see rest_AUTH() in
- * components/networking/restapi.c), so there is no key to store or send.
- */
+/* Kaiku REST client. The API key lives in memory for the current page. */
 'use strict';
 
 const AT = {
+  key: '',
   async request(method, path, body) {
-    const opt = { method: method, headers: {} };
+    const opt = {
+      method,
+      cache: 'no-store',
+      headers: { Authorization: 'Bearer ' + this.key }
+    };
+    if (!this.key) delete opt.headers.Authorization;
     if (body !== undefined) {
       opt.headers['Content-Type'] = 'application/json';
       opt.body = JSON.stringify(body);
@@ -19,9 +21,15 @@ const AT = {
       try { data = JSON.parse(text); } catch (e) { data = text; }
     }
     if (!r.ok) {
-      const msg = (data && data.error) || ('HTTP ' + r.status);
+      const msg = (data && data.error) || (typeof data === 'string' && data) || ('HTTP ' + r.status);
       const err = new Error(msg);
       err.status = r.status;
+      if (r.status === 401) {
+        this.key = '';
+        err.auth = true;
+        const login = document.getElementById('login');
+        if (!login.open) login.showModal();
+      }
       throw err;
     }
     return data;

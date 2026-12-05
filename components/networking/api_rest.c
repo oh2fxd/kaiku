@@ -47,7 +47,6 @@ extern void hdl_txlow(bool on);
 
 #define TAG "rest"
 
-static void reboot(void* arg);
 
 
 
@@ -322,20 +321,11 @@ static esp_err_t digi_put_handler(httpd_req_t *req)
     set_byte_param("DIGIPEATER.on", digiOn);
     digipeater_activate(digiOn);
     
-    /* One profile at a time: the iGate profile wins when it is selected, and
-     * selecting it disables the tracker (hdl_igate does that). The role
-     * handlers also swap in the profile's own callsign, symbol and position
-     * source, so this works without a reboot. */
-    bool igateOn = JSON_BOOL(root, "igateOn");
-    if (igateOn) {
-        set_byte_param("IGATE.on", 1);
+    if (JSON_BOOL(root, "igateOn"))
         hdl_igate(true);
-    }
-    else {
-        set_byte_param("TRACKER.on", 1);
+    else
         hdl_tracker(true);
-    }
-    
+
     cJSON_Delete(root);
     httpd_resp_sendstr(req, "PUT digi/igate settings successful");
     return ESP_OK;
@@ -359,8 +349,6 @@ static esp_err_t wifi_get_handler(httpd_req_t *req)
     strcpy(buf, default_ssid);
     cJSON_AddStringToObject(root, "apssid", buf);
     
-    get_str_param("SOFTAP.AUTH", buf, 64, DFL_SOFTAP_PASSWD);
-    cJSON_AddStringToObject(root, "appass", buf);
     
     /* Don't show the server key */
     cJSON_AddStringToObject(root, "key", "");
@@ -376,27 +364,21 @@ static esp_err_t wifi_get_handler(httpd_req_t *req)
     kset = (strlen(buf) > 3 && strncmp(buf, "12345678", 8) != 0);
     cJSON_AddBoolToObject(root, "serverkey_set", kset); 
     
-    get_str_param("API.KEY", buf, 64, DFL_API_KEY);
-    kset = (strlen(buf) > 3 && strncmp(buf, "12345678", 8) != 0);
-    cJSON_AddBoolToObject(root, "apikey_set", kset); 
+    cJSON_AddBoolToObject(root, "apikey_set", true);
         
     get_str_param("CRYPTO.KEY", buf, 64, DFL_CRYPTO_KEY);
     kset = (strlen(buf) > 3 && strncmp(buf, "12345678", 8) != 0);
     cJSON_AddBoolToObject(root, "cryptokey_set", kset); 
     
     
-    for (int i=0; i<6; i++) {
-        wifiAp_t res;
-        if (wifi_getApAlt(i, &res)) {
-            char ssid[32];
-            char pw[64];
-            sprintf(ssid, "ap_%d_ssid", i);
-            sprintf(pw, "ap_%d_pw", i);
-            cJSON_AddStringToObject(root, ssid, res.ssid);
-            cJSON_AddStringToObject(root, pw, res.passwd);
-        }
+    for (int i = 0; i < AP_MAX_ALTERNATIVES; i++) {
+        wifiAp_t ap = {0};
+        char field[16];
+        wifi_getApAlt(i, &ap);
+        snprintf(field, sizeof(field), "ap_%d_ssid", i);
+        cJSON_AddStringToObject(root, field, ap.ssid);
     }
-    
+
     return rest_JSON_send(req, root);
 }
 
@@ -413,33 +395,58 @@ static esp_err_t wifi_put_handler(httpd_req_t *req)
     rest_cors_enable(req);
     CHECK_JSON_INPUT(req, root);
  
-    set_str_param("SOFTAP.AUTH", JSON_STR(root,   "appass"));
+    const char *api_key = JSON_STR(root, "apikey");
+    if (*api_key && !rest_valid_api_key(api_key)) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, REST_API_KEY_RULE);
+        return ESP_FAIL;
+    }
+
+    const char *softap_password = JSON_STR(root, "appass");
+    if (*softap_password)
+        set_str_param("SOFTAP.AUTH", softap_password);
         
     if (strlen(JSON_STR(root, "key"))>3)
         set_str_param ("TRKLOG.KEY", JSON_STR(root, "key"));
         
     /* API key is updated if it is non-empty */
-    if (strlen(JSON_STR(root, "apikey"))>3)
-        set_str_param("API.KEY", JSON_STR(root, "apikey"));
+    if (*api_key)
+        set_str_param("API.KEY", api_key);
     
     /* Crypto key is updated if it is non-empty */
     if (strlen(JSON_STR(root, "cryptokey"))>3)
         set_str_param("CRYPTO.KEY", JSON_STR(root, "cryptokey"));
     
-    for (int i=0; i<6; i++) {
-        char ssid[32];
-        char pw[64];
-        wifiAp_t ap; 
-        sprintf(ssid, "ap_%d_ssid", i);
-        sprintf(pw, "ap_%d_pw", i);
-        strncpy(ap.ssid, JSON_STR(root, ssid), sizeof(ap.ssid) - 1);
-        ap.ssid[sizeof(ap.ssid) - 1] = '\0';
-        strncpy(ap.passwd, JSON_STR(root, pw), sizeof(ap.passwd) - 1);
-        ap.passwd[sizeof(ap.passwd) - 1] = '\0';
-        wifi_setApAlt(i, &ap);
+    for (int i = 0; i < AP_MAX_ALTERNATIVES; i++) {
+        char field[16];
+        snprintf(field, sizeof(field), "ap_%d_ssid", i);
+        const char *ssid = cJSON_GetStringValue(cJSON_GetObjectItem(root, field));
+        if (ssid == NULL)
+            continue;
+
+        wifiAp_t ap = {0};
+        bool exists = wifi_getApAlt(i, &ap);
+        if (!*ssid) {
+            if (exists)
+                wifi_deleteApAlt(i);
+            continue;
+        }
+
+        bool same_ssid = exists && strcmp(ssid, ap.ssid) == 0;
+        snprintf(ap.ssid, sizeof(ap.ssid), "%s", ssid);
+        snprintf(field, sizeof(field), "ap_%d_pw", i);
+        const cJSON *password_field = cJSON_GetObjectItem(root, field);
+        const char *password = cJSON_GetStringValue(password_field);
+        if (password && *password)
+            snprintf(ap.passwd, sizeof(ap.passwd), "%s", password);
+        else if (!same_ssid || cJSON_IsNull(password_field))
+            ap.passwd[0] = '\0';
+        if (!same_ssid || (password && *password) || cJSON_IsNull(password_field))
+            wifi_setApAlt(i, &ap);
     }
-    
+
     cJSON_Delete(root);
+    commit_param();
     httpd_resp_sendstr(req, "PUT KEY settings successful");
     sec_init();
     return ESP_OK;
@@ -581,23 +588,16 @@ static esp_err_t fwupgrade_put_handler(httpd_req_t *req) {
     rest_cors_enable(req); 
     CHECK_JSON_INPUT(req, root);
     
-    if (firmware_upgrade()==ESP_FAIL) {
+    cJSON_Delete(root);
+    if (firmware_upgrade() != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "FW upgrade failed");
         return ESP_FAIL;
     }
-    xTaskCreatePinnedToCore(&reboot, "Reboot", 
-       5096, NULL, NORMALPRIO+1, NULL, 1);
     httpd_resp_sendstr(req, "FW upgrade success");
-    return ESP_OK;
-}
-
-
-/* Reboot after 2 seconds to let response be returned to client */
-static void reboot(void* arg) {
     sleepMs(2000);
     esp_restart();
+    return ESP_OK;
 }
-
 
 extern httpd_handle_t http_server;
 extern esp_err_t register_file_server(httpd_handle_t *server, const char *path);

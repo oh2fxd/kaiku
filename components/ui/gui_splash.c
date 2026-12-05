@@ -25,7 +25,6 @@
  */
 
 #include "defines.h"
-#if !defined(ARCTIC4_UHF)
 
 #include <stdio.h>
 #include <string.h>
@@ -88,6 +87,8 @@ static void hist_add(const char* frame, int rssi)
  */
 int rxhist_get(rx_rec_t* out, int max)
 {
+    if (!hist_mutex)
+        return 0;
     int n = 0;
     mutex_lock(hist_mutex);
     for (int i = 1; i <= hist_count && n < max; i++)
@@ -314,7 +315,7 @@ static void splash_draw_rx(const char* tnc2, int rssi)
 void splash_tx(const char* tnc2)
 {
     (void)tnc2;
-    if (msg_is_active())
+    if (!draw_mutex || msg_is_active())
         return;
     splash_draw_tx();
 }
@@ -345,7 +346,12 @@ static void splash_rx_task(void* arg)
         if (!fbuf_empty(&frame)) {
             char str[120];
             ax25_frame2str(str, sizeof(str), &frame);
+#if defined(ARCTIC4_UHF)
+            int rssi = frame.meta ? ((const lorameta_t *)frame.meta)->rssi
+                                  : loraprs_last_rssi();
+#else
             int rssi = radio_getRssi();
+#endif
             hist_add(str, rssi);
             stations_heard(str, rssi);
             splash_rx(str, rssi);
@@ -357,8 +363,7 @@ static void splash_rx_task(void* arg)
 
 
 /*
- * Start the RX subscriber. Must be called after the HDLC decoder has
- * been initialised, otherwise there is nothing to subscribe to.
+ * Start the RX subscriber after the radio decoder has been initialised.
  */
 void splash_init(void)
 {
@@ -369,5 +374,3 @@ void splash_init(void)
     xTaskCreate(&splash_rx_task, "RX splash",
         STACK_SPLASH, NULL, NORMALPRIO, NULL);
 }
-
-#endif

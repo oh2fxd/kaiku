@@ -47,6 +47,9 @@ void hdlc_unsubscribe_txmon(uint8_t i);
 
 #endif
 
+void register_aprs(void);
+void aprs_start_profiles(FBQ *outqueue);
+
 void msg_init();
 void msg_activate(bool m);
 

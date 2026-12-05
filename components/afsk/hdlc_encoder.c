@@ -12,6 +12,7 @@
 #include "radio.h"
 #include "config.h"
 #include "ax25.h"
+#include "tracker.h"
 #include "ui.h"
 #include "gui.h"
 #include "pmu.h"
@@ -125,6 +126,8 @@ static void hdlc_txencoder (void* arg)
       * This is a blocking call.
       */  
      buffer = fbq_get(&encoder_queue); 
+     if (tracker_discard_stale_frame(&buffer))
+         continue;
      ESP_LOGI(TAG, "Got frame..");
 
      /* Wait until channel is free 
@@ -140,6 +143,11 @@ static void hdlc_txencoder (void* arg)
         else 
            break;
       } 
+      if (tracker_discard_stale_frame(&buffer)) {
+          hdlc_idle = true;
+          SIGNAL_IDLE;
+          continue;
+      }
       tx_led_on();
 #if DEVICE == ARCTIC4
       pmu_disableShutdown(true);
@@ -223,7 +231,9 @@ static void hdlc_encode_frames()
     
         if (!fbq_eof(&encoder_queue) && (i + 1) < maxfr) {
             hdlc_encode_byte(HDLC_FLAG, true);
-            buffer = fbq_get(&encoder_queue); 
+            buffer = fbq_get(&encoder_queue);
+            if (tracker_discard_stale_frame(&buffer))
+                break;
             ESP_LOGI(TAG, "Add frame to transmission..");
         }
         else

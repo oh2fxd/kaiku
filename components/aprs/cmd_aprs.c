@@ -17,6 +17,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include "defines.h"
 #include "esp_console.h"
 #include "argtable3/argtable3.h"
@@ -38,7 +39,6 @@
 #include "gps.h"
 
 
-void   register_aprs(void);
    
 
 
@@ -307,35 +307,82 @@ void hdl_tracklog(bool on) {
         tracklog_off();
 }
 
-/* The two profiles are exclusive: a box is either an iGate or a tracker,
- * never both and never neither. Enabling one disables the other. */
-void hdl_tracker(bool on) {
-    if (on) {
-        set_byte_param("IGATE.on", 0);
-        igate_activate(false);
-        /* The tracker takes its position from GNSS, the iGate from the
-         * stored static position; switch the source with the profile. */
-        gps_set_static_only(false);
-        identity_use_profile();
-        tracker_on();
+/* The menu, shell and REST API all use the same profile transitions. */
+static SemaphoreHandle_t profile_lock;
+static bool profiles_started;
+
+void aprs_start_profiles(FBQ *outqueue)
+{
+    xSemaphoreTake(profile_lock, portMAX_DELAY);
+    bool igate = GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON);
+    bool tracker = GET_BOOL_PARAM("TRACKER.on", DFL_TRACKER_ON);
+    if (!igate && !tracker) {
+        char server[40], user[24];
+        get_str_param("IGATE.HOST", server, sizeof(server), "");
+        get_str_param("IGATE.USER", user, sizeof(user), "");
+        igate = *server && *user;
+        set_byte_param("IGATE.on", igate);
+        set_byte_param("TRACKER.on", !igate);
+    } else if (igate && tracker) {
+        set_byte_param("TRACKER.on", 0);
     }
-    else
-        tracker_off();
+    commit_param();
+
+    gps_init(GPS_UART);
+    gps_set_static_only(igate);
+    gps_getstored();
+    identity_use_profile();
+    tracker_init(outqueue);
+    tracklog_init();
+    digipeater_init(outqueue);
+    igate_init();
+    profiles_started = true;
+    xSemaphoreGive(profile_lock);
+}
+
+void hdl_tracker(bool on)
+{
+    xSemaphoreTake(profile_lock, portMAX_DELAY);
+    set_byte_param("TRACKER.on", on);
+    if (on)
+        set_byte_param("IGATE.on", 0);
+    if (profiles_started) {
+        if (on) {
+            igate_activate(false);
+            gps_set_static_only(false);
+            identity_use_profile();
+            tracker_on();
+        } else {
+            tracker_off();
+        }
+    }
+    commit_param();
+    xSemaphoreGive(profile_lock);
 }
 
 void hdl_digipeater(bool on) {
     digipeater_activate(on); 
 }
 
-void hdl_igate(bool on) {
+void hdl_igate(bool on)
+{
+    xSemaphoreTake(profile_lock, portMAX_DELAY);
     if (on) {
         set_byte_param("TRACKER.on", 0);
-        tracker_off();
-        gps_set_static_only(true);
-        gps_getstored();
-        identity_use_profile();
+        if (profiles_started) {
+            tracker_off();
+            gps_set_static_only(true);
+            gps_getstored();
+        }
     }
-    igate_activate(on);
+    set_byte_param("IGATE.on", on);
+    if (profiles_started) {
+        if (on)
+            identity_use_profile();
+        igate_activate(on);
+    }
+    commit_param();
+    xSemaphoreGive(profile_lock);
 }
 
 void hdl_trkpost(bool on) {
@@ -401,12 +448,37 @@ CMD_U16_SETTING  (_param_igate_pass, "IGATE.PASS",   0,               0, 65535);
 CMD_BOOL_SETTING (_param_crypto_on,  "CRYPTO.on",      DFL_CRYPTO_ON,      hdl_crypto);
 CMD_BOOL_SETTING (_param_tracklog_on,"TRKLOG.on",      DFL_TRKLOG_ON,      hdl_tracklog);
 CMD_BOOL_SETTING (_param_trkpost_on, "TRKLOG.POST.on", DFL_TRKLOG_POST_ON, hdl_trkpost);
-CMD_BOOL_SETTING (_param_tracker_on, "TRACKER.on",     DFL_TRACKER_ON,     hdl_tracker);
+static int profile_command(int argc, char **argv, const char *key, bool default_on,
+                           void (*activate)(bool))
+{
+    if (argc < 2)
+        return param_setting_bool(argc, argv, key, default_on);
+
+    if (strcasecmp(argv[1], "on") == 0 || strcasecmp(argv[1], "true") == 0)
+        activate(true);
+    else if (strcasecmp(argv[1], "off") == 0 || strcasecmp(argv[1], "false") == 0)
+        activate(false);
+    else {
+        printf("ERROR: Expected ON or OFF\n");
+        return 1;
+    }
+
+    printf("OK\n");
+    return 0;
+}
+
+static int _param_tracker_on(int argc, char **argv)
+{
+    return profile_command(argc, argv, "TRACKER.on", DFL_TRACKER_ON, hdl_tracker);
+}
 CMD_BOOL_SETTING (_param_timestamp,  "TIMESTAMP.on",   DFL_TIMESTAMP_ON,   NULL);
 CMD_BOOL_SETTING (_param_compress,   "COMPRESS.on",    DFL_COMPRESS_ON,    NULL);
 CMD_BOOL_SETTING (_param_altitude,   "ALTITUDE.on",    DFL_ALTITUDE_ON,    NULL);
 CMD_BOOL_SETTING (_param_digipeater, "DIGIPEATER.on",  DFL_DIGIPEATER_ON,  hdl_digipeater); 
-CMD_BOOL_SETTING (_param_igate,      "IGATE.on",       DFL_IGATE_ON,       hdl_igate);
+static int _param_igate(int argc, char **argv)
+{
+    return profile_command(argc, argv, "IGATE.on", DFL_IGATE_ON, hdl_igate);
+}
 CMD_BOOL_SETTING (_param_digi_wide1, "DIGI.WIDE1.on",  DFL_DIGI_WIDE1_ON,  NULL);
 CMD_BOOL_SETTING (_param_digi_wide2, "DIGI.WIDE2.on",  DFL_DIGI_WIDE2_ON,  NULL);
 CMD_BOOL_SETTING (_param_digi_sar,   "DIGI.SAR.on",    DFL_DIGI_SAR_ON,    NULL);
@@ -448,6 +520,8 @@ CMD_BOOL_SETTING (_param_txlow_on,   "TXLOW.on",     DFL_TXLOW_ON,    hdl_txlow)
 
 void register_aprs()
 {
+    static StaticSemaphore_t lock_storage;
+    profile_lock = xSemaphoreCreateMutexStatic(&lock_storage);
 
     ADD_CMD("listen",     &do_listen,          "Monitor radio channel", "");
     ADD_CMD("trklog-get", &do_trget,           "Get tracklog record", "");      

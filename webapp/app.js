@@ -471,7 +471,7 @@ async function viewWifi(v) {
   const d = await AT.get('/api/wifi');
   const fields = [
     { id: 'apssid', label: 'This device SoftAP', extra: 'readonly' },
-    { id: 'appass', label: 'SoftAP password', extra: 'autocapitalize="none"' }
+    { id: 'appass', label: 'New SoftAP password', type: 'pass' }
   ];
   /* Show the configured networks and the next empty slot; the later slots
    * are left out of the form and keep their stored values on save. */
@@ -485,8 +485,8 @@ async function viewWifi(v) {
     fields.push({ id: 'ap_' + i + '_pw', label: 'Network ' + (i + 1) + ' password', type: 'pass' });
   }
   v.innerHTML = '<h2>WiFi</h2>' + formHTML(fields, d) +
-    '<p class="hint">Networks are tried in order.</p>' + saveBar();
-  await withSave(fields, d, '/api/wifi', true);
+    '<p class="hint">Networks are tried in order. Leave passwords blank to keep them for existing networks.</p>' + saveBar();
+  await withSave(fields, d, '/api/wifi', true, () => select('wifi'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -525,11 +525,29 @@ document.querySelectorAll('#roles button').forEach(b => {
   b.onclick = () => setRole(b.dataset.role);
 });
 
-(async function boot() {
+const login = $('login');
+login.addEventListener('cancel', event => event.preventDefault());
+$('login-form').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  $('login-error').textContent = '';
+  AT.key = $('login-key').value;
+  $('login-key').value = '';
   try {
+    await AT.get('/api/info');
+    login.close();
     await syncRole();
-  } catch (e) { /* role is cosmetic; the tabs still work */ }
-  await select('status');
-  /* The profile can also be changed from the panel menu. */
-  setInterval(() => { if (!switching) syncRole(); }, 15000);
-})();
+    await select(tab);
+  } catch (e) {
+    AT.key = '';
+    $('login-error').textContent = e.auth ? 'The API key was rejected.' : e.message;
+    $('login-key').focus();
+  } finally {
+    button.disabled = false;
+  }
+};
+
+login.showModal();
+/* Follow profile changes made on the handheld while signed in. */
+setInterval(() => { if (!switching && AT.key && !login.open) syncRole(); }, 15000);

@@ -27,6 +27,7 @@
 #include "esp_http_client.h"
 #include "esp_https_ota.h" 
 #include "esp_partition.h"
+#include "esp_heap_caps.h"
 #include "esp_vfs_fat.h"
 #include "esp_sleep.h"
 #include "ui.h"
@@ -158,114 +159,125 @@ static esp_err_t _http_event_handler(esp_http_client_event_t *evt)
  ******************************************************************************/
 
 #define WEBAPP_PARTITION_LABEL "webapp"
-#define WEBAPP_DL_BUF_SIZE      4096
 
-static esp_err_t _download_to_partition(const char* url, const char* partition_label,
-                                         const char* cert_pem)
+typedef struct {
+    uint8_t *image;
+    size_t capacity;
+    size_t received;
+    bool overflow;
+} webapp_download_t;
+
+static esp_err_t webapp_download_event(esp_http_client_event_t *event)
 {
-    const esp_partition_t* part = esp_partition_find_first(
-        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, partition_label);
-    if (!part) {
-        ESP_LOGE(TAG, "Partition '%s' not found", partition_label);
+    if (event->event_id != HTTP_EVENT_ON_DATA ||
+        esp_http_client_get_status_code(event->client) != 200)
+        return ESP_OK;
+
+    webapp_download_t *download = event->user_data;
+    size_t length = event->data_len;
+    if (download->overflow || length > download->capacity - download->received) {
+        download->overflow = true;
         return ESP_FAIL;
     }
 
-    esp_http_client_config_t config = {
-        .url = url,
-        .event_handler = _http_event_handler,
-        .keep_alive_enable = true,
-        .skip_cert_common_name_check = false,
-        /* GitHub answers 302 with a signed CDN URL whose query string is
-         * several hundred bytes; the default 512 byte request buffer cannot
-         * hold "GET <path>?<query> HTTP/1.1". */
-        .buffer_size = 4096,
-        .buffer_size_tx = 8192,
-        .max_redirection_count = 5,
-    };
-    if (!cert_pem || strlen(cert_pem) < 10) {
-        config.cert_pem = NULL;
-        config.crt_bundle_attach = esp_crt_bundle_attach;
-    } else {
-        config.cert_pem = cert_pem;
-    }
-
-    esp_http_client_handle_t client = esp_http_client_init(&config);
-    if (!client) {
-        ESP_LOGE(TAG, "Webapp upgrade: failed to init HTTP client");
-        return ESP_FAIL;
-    }
-
-    esp_err_t err = esp_http_client_open(client, 0);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Webapp upgrade: HTTP open failed: %s", esp_err_to_name(err));
-        esp_http_client_cleanup(client);
-        return err;
-    }
-
-    int content_length = esp_http_client_fetch_headers(client);
-    ESP_LOGI(TAG, "Webapp upgrade: content-length=%d, partition size=%zu",
-             content_length, part->size);
-
-    if (content_length > 0 && (size_t)content_length > part->size) {
-        ESP_LOGE(TAG, "Webapp upgrade: download size (%d) exceeds partition size (%zu)",
-                 content_length, part->size);
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        return ESP_FAIL;
-    }
-
-    char* buf = malloc(WEBAPP_DL_BUF_SIZE);
-    if (!buf) {
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        return ESP_ERR_NO_MEM;
-    }
-
-    ESP_LOGI(TAG, "Webapp upgrade: erasing partition '%s'...", partition_label);
-    err = esp_partition_erase_range(part, 0, part->size);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Webapp upgrade: erase failed: %s", esp_err_to_name(err));
-        free(buf);
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        return err;
-    }
-
-    size_t offset = 0;
-    int read_len;
-    while ((read_len = esp_http_client_read(client, buf, WEBAPP_DL_BUF_SIZE)) > 0) {
-        /* Flash writes must be 4-byte aligned; pad remainder with 0xFF */
-        size_t write_len = (read_len + 3) & ~3u;
-        if (write_len > (size_t)read_len)
-            memset(buf + read_len, 0xFF, write_len - read_len);
-
-        err = esp_partition_write_raw(part, offset, buf, write_len);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Webapp upgrade: write at offset %zu failed: %s",
-                     offset, esp_err_to_name(err));
-            break;
-        }
-        offset += read_len;
-    }
-
-    free(buf);
-    esp_http_client_close(client);
-    esp_http_client_cleanup(client);
-
-    if (err != ESP_OK)
-        return err;
-
-    ESP_LOGI(TAG, "Webapp upgrade: wrote %zu bytes to partition '%s'", offset, partition_label);
+    memcpy(download->image + download->received, event->data, length);
+    download->received += length;
     return ESP_OK;
 }
 
+static esp_err_t download_webapp(const char *url, const char *cert_pem,
+                                 webapp_download_t *download)
+{
+    if (strncmp(url, "https://", 8) != 0)
+        return ESP_ERR_INVALID_ARG;
+
+    esp_http_client_config_t config = {
+        .url = url,
+        .event_handler = webapp_download_event,
+        .user_data = download,
+        .buffer_size = 4096,
+        .buffer_size_tx = 8192,
+        .max_redirection_count = 5,
+        .timeout_ms = 20000,
+    };
+    if (cert_pem[0] == '\0')
+        config.crt_bundle_attach = esp_crt_bundle_attach;
+    else
+        config.cert_pem = cert_pem;
+
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client)
+        return ESP_ERR_NO_MEM;
+
+    esp_err_t err = esp_http_client_perform(client);
+    if (err == ESP_OK &&
+        (esp_http_client_get_status_code(client) != 200 ||
+         esp_http_client_get_transport_type(client) != HTTP_TRANSPORT_OVER_SSL ||
+         !esp_http_client_is_complete_data_received(client) ||
+         download->overflow || download->received != download->capacity))
+        err = ESP_ERR_INVALID_SIZE;
+    esp_http_client_cleanup(client);
+    return err;
+}
+
+static esp_err_t write_webapp_image(const esp_partition_t *part, const uint8_t *image)
+{
+    esp_err_t err = esp_partition_erase_range(part, 0, part->size);
+    if (err == ESP_OK)
+        err = esp_partition_write(part, 0, image, part->size);
+    return err;
+}
+
+typedef struct {
+    const esp_partition_t *part;
+    uint8_t *image;
+} webapp_backup_t;
+
+static void restore_webapp(const webapp_backup_t *backup)
+{
+    if (!backup->image)
+        return;
+
+    esp_err_t err = fatfs_unmount_webapp();
+    if (err == ESP_OK)
+        err = write_webapp_image(backup->part, backup->image);
+    if (err == ESP_OK)
+        err = fatfs_mount_webapp();
+    if (err != ESP_OK)
+        ESP_LOGE(TAG, "Webapp restore failed: %s", esp_err_to_name(err));
+}
+
+static esp_err_t replace_webapp(const esp_partition_t *part, const uint8_t *image,
+                                webapp_backup_t *backup)
+{
+    uint8_t *previous = heap_caps_malloc(part->size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!previous)
+        return ESP_ERR_NO_MEM;
+
+    esp_err_t err = esp_partition_read(part, 0, previous, part->size);
+    if (err == ESP_OK)
+        err = fatfs_unmount_webapp();
+    if (err == ESP_OK) {
+        *backup = (webapp_backup_t){ .part = part, .image = previous };
+        err = write_webapp_image(part, image);
+        if (err == ESP_OK)
+            err = fatfs_mount_webapp();
+        if (err == ESP_OK)
+            return ESP_OK;
+        restore_webapp(backup);
+        backup->image = NULL;
+    }
+
+    free(previous);
+    return err;
+}
 
 /******************************************************************************
  * Upgrade webapp over HTTPS.
  * Only runs if FW.WEBAPP.URL is configured.
  ******************************************************************************/
 
-esp_err_t webapp_upgrade()
+static esp_err_t webapp_upgrade(webapp_backup_t *backup)
 {
     char* url = malloc(256);
     if (!url) return ESP_ERR_NO_MEM;
@@ -284,24 +296,29 @@ esp_err_t webapp_upgrade()
     }
     get_str_param("FW.CERT", cert, BBUF_SIZE, NULL);
 
-    ESP_LOGI(TAG, "Webapp upgrade: URL=%s", url);
-    fatfs_unmount_webapp();
-    esp_err_t ret = _download_to_partition(url, WEBAPP_PARTITION_LABEL, cert);
-
-    /* The HTTP file server reads from /webapp on every request, so the
-     * filesystem has to be back in place whether the download worked or
-     * not. Without this a failed update leaves the box answering
-     * "File does not exist" for every file until it is power cycled. */
-    if (fatfs_mount_webapp() != ESP_OK)
-        ESP_LOGE(TAG, "Webapp upgrade: filesystem left unmounted");
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, WEBAPP_PARTITION_LABEL);
+    esp_err_t ret = ESP_ERR_NOT_FOUND;
+    if (part != NULL) {
+        webapp_download_t download = {
+            .image = heap_caps_malloc(part->size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+            .capacity = part->size,
+        };
+        ret = ESP_ERR_NO_MEM;
+        if (download.image != NULL) {
+            ret = download_webapp(url, cert, &download);
+            if (ret == ESP_OK)
+                ret = replace_webapp(part, download.image, backup);
+            free(download.image);
+        }
+    }
 
     free(url);
     free(cert);
-
     if (ret == ESP_OK)
         ESP_LOGI(TAG, "Webapp upgrade: done");
     else
-        ESP_LOGE(TAG, "Webapp upgrade: failed!");
+        ESP_LOGE(TAG, "Webapp upgrade failed: %s", esp_err_to_name(ret));
 
     return ret;
 }
@@ -324,12 +341,12 @@ static void fw_restore_radio()
 }
 
 
-esp_err_t firmware_upgrade()
+static esp_err_t perform_firmware_upgrade(void)
 { 
     
     if (!wifi_isConnected()) {
         ESP_LOGW(TAG, "Wifi not connected - cannot update");
-        return ESP_OK; 
+        return ESP_ERR_INVALID_STATE;
     }
 #if !defined(ARCTIC4_UHF)
     afsk_rx_stop(); 
@@ -345,8 +362,10 @@ esp_err_t firmware_upgrade()
     char* fwcert = malloc(BBUF_SIZE+1);
     if (fwurl==NULL || fwcert==NULL) {
         ESP_LOGW(TAG, "Cannot allocate buffer for certificate or url");
+        free(fwurl);
+        free(fwcert);
         fw_restore_radio();
-        return ESP_FAIL;
+        return ESP_ERR_NO_MEM;
     }
     
     get_str_param("FW.URL", fwurl, 255, DFL_FW_URL);
@@ -354,7 +373,14 @@ esp_err_t firmware_upgrade()
     ESP_LOGI(TAG, "Fw upgrade: URL=%s", fwurl);
 
     /* Upgrade webapp first, if a webapp URL is configured */
-    webapp_upgrade();
+    webapp_backup_t webapp_backup = {0};
+    esp_err_t ret = webapp_upgrade(&webapp_backup);
+    if (ret != ESP_OK) {
+        free(fwurl);
+        free(fwcert);
+        fw_restore_radio();
+        return ret;
+    }
     
     esp_http_client_config_t config = {
         .url = fwurl,
@@ -380,7 +406,9 @@ esp_err_t firmware_upgrade()
         
         
     BLINK_FWUPGRADE;    
-    esp_err_t ret = esp_https_ota(&ota_config);
+    ret = esp_https_ota(&ota_config);
+    free(fwurl);
+    free(fwcert);
     if (ret == ESP_OK) {
         ESP_LOGW(TAG, "Fw upgrade ok..");
         gui_fwsuccess();
@@ -388,11 +416,33 @@ esp_err_t firmware_upgrade()
         beeps("--- -.-");
     } else {
         ESP_LOGE(TAG, "Fw upgrade failed: %s (0x%x)", esp_err_to_name(ret), ret);
+        restore_webapp(&webapp_backup);
         fw_restore_radio();
-        return ESP_FAIL;
     }
     
+    free(webapp_backup.image);
     return ret;
+}
+
+esp_err_t firmware_upgrade(void)
+{
+    static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+    static bool upgrading;
+
+    portENTER_CRITICAL(&lock);
+    if (upgrading) {
+        portEXIT_CRITICAL(&lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    upgrading = true;
+    portEXIT_CRITICAL(&lock);
+
+    esp_err_t err = perform_firmware_upgrade();
+
+    portENTER_CRITICAL(&lock);
+    upgrading = err == ESP_OK;
+    portEXIT_CRITICAL(&lock);
+    return err;
 }             
 
 
@@ -825,15 +875,14 @@ static char* logtags[] = {
     "esp-tls", "radio", "ui", "gps", "digi", "igate", "tcp-cli", "trackstore", 
     "tracklog", "mbedtls", "rest", "adc", "httpd_txrx", "httpd_uri", "httpd_parse", 
     "gptimer", "lora", "lora-aprs", "spi", "tcpserver", "monitor", "cert", "messaging"
-#define NLOGTAGS 32
 #else
     "system", "main", "wifi", "wifix", "config", "httpd", "shell", "tracker",
     "esp-tls", "radio", "ui", "afsk-rx", "hdlc-enc", "hdlc-dec", "gps", "digi", "igate",
     "tcp-cli", "trackstore", "tracklog", "mbedtls", "rest", "adc", "httpd_txrx", 
     "httpd_uri", "httpd_parse", "gptimer", "tcpserver", "monitor", "cert", "messaging"
-#define NLOGTAGS 32
 #endif
 };
+#define NLOGTAGS (sizeof(logtags) / sizeof(logtags[0]))
 
     
 
@@ -850,7 +899,7 @@ static char* paramName(char* buf, char* param, int max) {
 
 void print_logtags() {
     int nchars = 0; 
-    for (int i=0; i<NLOGTAGS; i++) {
+    for (size_t i = 0; i < NLOGTAGS; i++) {
         nchars += printf("%s", logtags[i]);
         if (nchars >= 78 || i>=NLOGTAGS-1) {
             printf("\n"); 
@@ -912,7 +961,7 @@ void logLevel_init() {
     lglv_dfl = get_byte_param("LGLV.ALL", ESP_LOG_WARN) ; 
     esp_log_level_set("*", lglv_dfl);
     
-    for (int i=0; i<NLOGTAGS; i++)
+    for (size_t i = 0; i < NLOGTAGS; i++)
         logLevel_restore(logtags[i], lglv_dfl);
 }
 
@@ -920,7 +969,7 @@ void logLevel_init() {
 bool logLevel_hasTag(char* tag) {
     if (strcmp(tag, "*") == 0)
         return true;
-    for (int i=0; i<NLOGTAGS; i++)
+    for (size_t i = 0; i < NLOGTAGS; i++)
         if (strcmp(tag, logtags[i]) == 0)
             return true;
     return false; 

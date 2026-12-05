@@ -22,11 +22,13 @@
 #include <string.h>
 #include "config.h"
 #include "ax25.h"
+#include "tracker.h"
 #include "hdlc.h"
 #include "system.h"
 #include "radio.h"
 #include "lora1268.h"
 #include "ui.h"
+#include "gui.h"
 #include "aprs.h"
 
 #define TAG "lora-aprs"
@@ -204,7 +206,6 @@ static void rxdecoder (void* arg) {
         }
         
         len = lora_ReceivePacket(buf, 200);
-        buf[len] = '\0';
         lora_GetPacketStatus(&rssi, &sigrssi, &snr);
         long ferror = lora_GetFreqError(125);
         lora_ClearIrqStatus(SX126X_IRQ_ALL);
@@ -218,6 +219,7 @@ static void rxdecoder (void* arg) {
             continue;
         }
         
+        buf[len] = '\0';
         rssi = rssi-LORA_LNA_GAIN;
         
         ESP_LOGI(TAG, "RX packet: len=%d, rssi=%d, signal-rssi=%d, snr=%d, freqd=%ld",
@@ -261,7 +263,9 @@ static void txencoder (void* arg)
      /* Get frame from frame-queue when available. 
       * This is a blocking call.
       */  
-     frame = fbq_get(&encoder_queue); 
+     frame = fbq_get(&encoder_queue);
+     if (tracker_discard_stale_frame(&frame))
+         continue;
      
      /* Now send it */
      txbuf[0]='<'; 
@@ -273,9 +277,14 @@ static void txencoder (void* arg)
      
       /* CAD: check the channel is free before transmitting */
      cad_wait();
+     if (tracker_discard_stale_frame(&frame)) {
+         alt_setting(false, NULL);
+         continue;
+     }
      tx_led_on();
      txon = true;
      lora_SendPacket((uint8_t*) txbuf, len+3);
+     splash_tx(txbuf + 3);
      
      /* Distribute packet to subscribers */
      if (fbqsw_publish(psubtx, frame) == 0)
@@ -317,7 +326,7 @@ static void cad_wait() {
 
 static void alt_setting(bool on, FBUF *frame) {
     if (!GET_BOOL_PARAM("LORA_ALT.on", DFL_LORA_ALT_ON) 
-        || (frame != NULL && frame->tag != SRC_DIGIPEATER))
+        || (frame != NULL && frame->tag != SRC_DIGIPEATER && frame->tag != SRC_TRACKER_ALT))
         return; 
         
     uint8_t cr, sf; 

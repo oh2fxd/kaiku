@@ -21,7 +21,7 @@ not a place, a region or a role - the profile decides what the device does.
 git clone https://github.com/oh2fxd/kaiku.git
 cd kaiku
 
-# 2. ESP-IDF 5.5.x (see the ESP-IDF docs for the full install)
+# 2. ESP-IDF 5.5.x and CMake 3.30 or newer
 git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf-5.5
 ~/esp/esp-idf-5.5/install.sh esp32s3
 
@@ -47,12 +47,13 @@ the iGate is off, WiFi is off and there is no APRS-IS login. The tracker
 profile is the one thing that is on by default, so a fresh device beacons as
 soon as it has a GNSS fix - set `tracker off` first if you only want an iGate.
 
-Everything is set after the first boot, either from the web UI (open
-`https://<device>/` — no login — and nothing is saved until you press Save) or
-from the serial shell. The console only starts when a
+After first boot, set an API key in the serial shell. Then open
+`https://<device>/` and sign in with that key. The web UI saves changes
+when you press Save. You can also configure the device in the serial shell. The console only starts when a
 host is attached before power-up; commands end with CR:
 
 ```sh
+api-key <your-key>        # 9–127 printable non-space ASCII characters
 mycall N0CALL-9          # callsign and SSID
 symbol />                # station symbol (or pick one in the web UI)
 pos 60.1700 25.0000      # static position, used by the iGate profile
@@ -97,8 +98,7 @@ also the [Polaric Server project](https://github.com/PolaricServer).
 
 The name was changed to "Kaiku" so this fork is not confused with upstream,
 while keeping its northern lineage visible in the documentation. Files keep
-their original copyright headers, and the HTTP authentication scheme is still
-called `Arctic-Hmac` on the wire so clients written for upstream keep working.
+their original copyright headers.
 
 What this fork changed, and why, is listed in
 [`doc/IMPROVEMENTS.md`](doc/IMPROVEMENTS.md).
@@ -125,7 +125,7 @@ Many features are fairly complete now. The following features are implemented:
 * Command shell running on a serial port (USB). This allows settings of various parameters, using persistent storage (flash).
 * Internetworking using WIFI. Automatically connect to access points available. User can set up 
   an ordered list of APs to try. It can also function as its own access point.
-* Webserver/REST API for web-apps. Secured using TLS and HMAC based authentication.
+* Webserver/REST API for web-apps. Secured using TLS and an API key.
 * Automatic generation of certificate (self-signed and CSR). 
 * OLED display, status screens and a rotary-encoder menu that switches between
   the iGate and tracker profiles. Use the knob and its push button to operate.
@@ -230,15 +230,17 @@ OTA and webapp flashes. It refreshes every 5 seconds, and the data comes from
 the last received frames.
 
 ## REST API and security
-A REST API is provided for external apps (typically). It mainly has methods for reading and updating settings. A strong authentication scheme based on SHA256 HMAC is used. A web-browser-based client is also under development and the tracker support CORS to allow clients have origins other than the tracker itself.
+The HTTPS REST API lets clients read device status and update settings. Clients send the configured API key in the `Authorization: Bearer <key>` header.
 
 The [web-client source code is here](https://github.com/Hamlabs/ArcticTracker-Webapp): It is contained in the tracker itself to allow configuration using the softAP mode. A smartphone app is under way. 
 
-This tree ships its own small web app in `webapp/` instead of that one. It is plain HTML, CSS and Javascript with no framework and no build step (about 20 kB), it deliberately leaves out the OTA and track-log settings (those remain in the shell), it covers Status, Heard, Tracker, iGate and WiFi, and `idf.py build` packs it into the *webapp* partition, so `idf.py flash` updates firmware and UI together. The upstream Hamlabs client still works against the same REST API.
+This tree ships its own small web app in `webapp/` instead of that one. It is plain HTML, CSS and Javascript with no framework and no build step (about 20 kB), it deliberately leaves out the OTA and track-log settings (those remain in the shell), it covers Status, Heard, Tracker, iGate and WiFi, and `idf.py build` packs it into the *webapp* partition, so `idf.py flash` updates firmware and UI together. API clients need the device’s configured API key.
 
 The profile is a switch in the page header, not a dropdown buried in a form: `Tracker` or `iGate`, with the inactive one greyed out and its settings tab not shown at all — the only way to reach the other profile's settings is to switch profiles, from the header or from the panel menu, and the page follows a change made on the handheld. Pressing the inactive side selects that profile on the box — the change is applied at once, without a reboot — and opens its tab. Each profile keeps its own callsign and station symbol (`TRACKER.CALL`, `TRACKER.SYMBOL`, `IGATE.CALL`, `IGATE.SYMBOL` in the parameter store), so a box that gates as `OH2FXD-10` and tracks as `OH2FXD-9` moves between the two without either identity leaking into the other. A profile that has never been given its own pair inherits `MYCALL`/`SYMBOL` until it is set.
 
-The REST API is **open on the local network**: no API key, no login, no HMAC header. The upstream HMAC scheme and the `API.KEY` parameter still exist in the code, but nothing requires them. This is a shack appliance — do not forward its port to the internet.
+Set a unique API key with `api-key <your-key>` in the USB console before using the web UI. Use 12 or more characters for new keys. The API remains locked on devices with no configured key. Running `api-key` without an argument reports whether a key is configured.
+
+For a USB update, flash the firmware and its matching web UI image together. The standard flash command preserves NVS settings, including the selected Tracker or iGate profile and any saved credentials. Wi-Fi passwords are write-only. Leave a password blank to keep it for an existing SSID. For saved networks, an API client can send JSON `null` in the password field to clear it.
 
 The webserver uses HTTPS (SSL/TLS) with a self-signed certificate. This means that you will need to accept an exception for this certificate in the browser the first time you access the tracker. The certificate is automatically generated by the firmware and based on elliptic curves which is more secure and more efficient. It contains the device's id, callsign and a **.local** domain name. It is self-signed by default, but the tracker may also be able to use a REST API to have it signed by a CA. This is still a bit experimental. See [Polaric-CertAuth](https://github.com/PolaricServer/Polaric-Certauth).
 

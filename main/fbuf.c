@@ -64,7 +64,8 @@ char* fbuf_showtag(char* buf, FBUF *b) {
     switch (b->tag) {
         case SRC_RX: strcpy(buf, "RX"); break;
         case SRC_TX: strcpy(buf, "TX"); break;
-        case SRC_TRACKER: strcpy(buf, "TRACKER"); break;
+        case SRC_TRACKER:
+        case SRC_TRACKER_ALT: strcpy(buf, "TRACKER"); break;
         case SRC_DIGIPEATER: strcpy(buf, "DIGIPEATER"); break;
         case SRC_IGATE: strcpy(buf, "IGATE"); break;
         case SRC_USER: strcpy(buf, "USER"); break;
@@ -188,6 +189,7 @@ void fbuf_new (FBUF* bb, uint8_t tag)
     bb->length = 0;
     bb->tag = tag;
     bb->meta = NULL;
+    bb->tracker_generation = 0;
 }
 
 
@@ -228,6 +230,7 @@ FBUF fbuf_newRef(FBUF* bb, uint8_t tag)
     newb.wslot = bb->wslot;
     newb.tag = (tag==SRC_DUPLICATE ? bb->tag : tag);
     newb.meta = bb->meta;
+    newb.tracker_generation = bb->tracker_generation;
     return newb;
 }
 

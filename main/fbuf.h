@@ -20,6 +20,7 @@
 #define SRC_IGATE        0x05
 #define SRC_USER         0x06
 #define SRC_SYSTEM       0x07
+#define SRC_TRACKER_ALT  0x08
 #define SRC_DUPLICATE    0xFF
 
 #define fbuf_t FBUF
@@ -43,6 +44,7 @@ typedef struct _fb
    uint16_t  length;
    uint8_t   tag;
    void*     meta;
+   uint32_t  tracker_generation;
 }
 FBUF; 
 
@@ -100,7 +102,8 @@ typedef struct _fbq
 
 void  fbq_init  (FBQ* q, const uint16_t size); 
 void  fbq_clear (FBQ* q);
-void  fbq_put   (FBQ* q, FBUF b); 
+void  fbq_put   (FBQ* q, FBUF b);
+bool  fbq_try_put(FBQ* q, FBUF b);
 FBUF  fbq_get   (FBQ* q);
 void  fbq_signal(FBQ* q, uint8_t tag);
 

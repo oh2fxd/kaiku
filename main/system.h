@@ -36,8 +36,7 @@ void get_device_serial(char *out_serial, size_t max_len);
 
 
 /* Firmware upgrade and shutdown */
-esp_err_t firmware_upgrade();
-esp_err_t webapp_upgrade();
+esp_err_t firmware_upgrade(void);
 void systemShutdown(void);
 
 /* Time */
@@ -66,7 +65,7 @@ void clock_set_interval(gptimer_handle_t clock, uint32_t period);
 /* FAT FS */
 #define FATFS_PATH "/files"      /* writable storage partition, mounted by fatfs_init() */
 void fatfs_init();
-void fatfs_unmount_webapp();
+esp_err_t fatfs_unmount_webapp();
 esp_err_t fatfs_mount_webapp();
 void fatfs_format();
 size_t fatfs_size();

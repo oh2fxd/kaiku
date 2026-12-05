@@ -1,5 +1,7 @@
 # Local changes against upstream ArcticTracker-ESP32
 
+Current Kaiku builds require an explicitly configured API key for web UI and REST access. The behavior described in the earlier change notes reflects the firmware at the time of each change. See [REST API and security](../README.md#rest-api-and-security) for provisioning and update instructions.
+
 This firmware, **Kaiku**, is a fork of
 [`Hamlabs/ArcticTracker-ESP32`](https://github.com/Hamlabs/ArcticTracker-ESP32)
 by **Øyvind Hanssen, LA7ECA**, at commit `8bfe755` ("Authenticated messages",

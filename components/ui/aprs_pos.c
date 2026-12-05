@@ -20,7 +20,6 @@
 
 #include <ctype.h>
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
 #include "aprs_pos.h"
 
@@ -42,8 +41,11 @@ static int digits(const char* s, int n)
 static long base91(const char* s, int n)
 {
     long v = 0;
-    for (int i = 0; i < n; i++)
-        v = v * 91 + (s[i] - 33);
+    for (int i = 0; i < n; i++) {
+        if (s[i] < '!' || s[i] > '{')
+            return -1;
+        v = v * 91 + (s[i] - '!');
+    }
     return v;
 }
 
@@ -76,11 +78,14 @@ void aprs_pos_decode(const char* info, aprs_pos_t* p)
 
     if (isdigit((unsigned char)*s)) {
         /* Uncompressed: DDMM.hhN<symtab>DDDMM.hhW<symbol>ddd/sss */
-        if (strlen(s) < 19)
+        if (strlen(s) < 19 || s[4] != '.' || s[14] != '.')
             return;
         int ld = digits(s, 2), lm = digits(s + 2, 2), lh = digits(s + 5, 2);
         int od = digits(s + 9, 3), om = digits(s + 12, 2), oh = digits(s + 15, 2);
-        if (ld < 0 || lm < 0 || lh < 0 || od < 0 || om < 0 || oh < 0)
+        if (ld < 0 || ld > 90 || lm < 0 || lm >= 60 || lh < 0 ||
+            od < 0 || od > 180 || om < 0 || om >= 60 || oh < 0 ||
+            (ld == 90 && (lm != 0 || lh != 0)) ||
+            (od == 180 && (om != 0 || oh != 0)))
             return;
         if (s[7] != 'N' && s[7] != 'S')
             return;
@@ -98,13 +103,12 @@ void aprs_pos_decode(const char* info, aprs_pos_t* p)
         p->symbol = s[18];
         p->valid = true;
 
-        if (strlen(s) >= 26) {
-            char cs[8];
-            memcpy(cs, s + 19, 7);
-            cs[7] = '\0';
-            if (isdigit((unsigned char)cs[0]) && cs[3] == '/') {
-                p->course = atoi(cs);
-                p->speed = atoi(cs + 4);
+        if (strlen(s) >= 26 && s[22] == '/') {
+            int course = digits(s + 19, 3);
+            int speed = digits(s + 23, 3);
+            if (course >= 0 && course <= 360 && speed >= 0) {
+                p->course = course;
+                p->speed = speed;
             }
         }
     }
@@ -112,8 +116,12 @@ void aprs_pos_decode(const char* info, aprs_pos_t* p)
         /* Compressed: <symtab>YYYYXXXX<symbol>cs<T> */
         if (strlen(s) < 13)
             return;
-        double lat = 90.0 - (double)base91(s + 1, 4) / 380926.0;
-        double lon = -180.0 + (double)base91(s + 5, 4) / 190463.0;
+        long latitude = base91(s + 1, 4);
+        long longitude = base91(s + 5, 4);
+        if (latitude < 0 || longitude < 0)
+            return;
+        double lat = 90.0 - (double)latitude / 380926.0;
+        double lon = -180.0 + (double)longitude / 190463.0;
         if (lat < -90 || lat > 90 || lon < -180 || lon > 180)
             return;
         p->lat = lat;

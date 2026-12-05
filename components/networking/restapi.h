@@ -31,6 +31,10 @@
 /* REST API server */
 void      rest_register(char* uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t *r) );
 esp_err_t rest_get_input(httpd_req_t *req,  char **buf, int* size);
+#define REST_API_KEY_MIN_LEN 9
+#define REST_API_KEY_MAX_LEN 127
+#define REST_API_KEY_RULE "API key must contain 9 to 127 printable non-space ASCII characters"
+bool rest_valid_api_key(const char *key);
 esp_err_t rest_AUTH(httpd_req_t *req);
 esp_err_t rest_JSON_input(httpd_req_t *req,  cJSON **json);
 const char* rest_JSON_str(cJSON *root, const char *id);

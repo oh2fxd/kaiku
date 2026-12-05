@@ -45,6 +45,7 @@
 static char workingdir[263];
 wl_handle_t whandle = WL_INVALID_HANDLE;
 wl_handle_t whandle2 = WL_INVALID_HANDLE;
+static bool webapp_mounted;
 
 
 
@@ -75,10 +76,7 @@ void fatfs_init() {
         }
     }
     
-    err = esp_vfs_fat_spiflash_mount_ro(FATFS_PATH2, FATFS_LABEL2, &fatconf);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to mount FATFS '%s' (%s)", FATFS_LABEL2, esp_err_to_name(err));
-    } else {
+    if (fatfs_mount_webapp() == ESP_OK) {
         err = esp_vfs_fat_info(FATFS_PATH2, &total, &free);
         if (err == ESP_OK) {
             ESP_LOGI(TAG, "FAT fs: '%s' mounted at '%s', %lld bytes, %lld free", FATFS_LABEL2, FATFS_PATH2, total, free);
@@ -93,12 +91,17 @@ void fatfs_init() {
  *  Unmount webapp fs (before OTA update)
  **************************************************/
 
-void fatfs_unmount_webapp() {
+esp_err_t fatfs_unmount_webapp() {
+    if (!webapp_mounted)
+        return ESP_OK;
     esp_err_t err = esp_vfs_fat_spiflash_unmount_ro(FATFS_PATH2, FATFS_LABEL2);
     if (err != ESP_OK)
         ESP_LOGW(TAG, "Failed to unmount FATFS '%s': %s", FATFS_LABEL2, esp_err_to_name(err));
-    else
+    else {
+        webapp_mounted = false;
         ESP_LOGI(TAG, "FATFS '%s' unmounted", FATFS_LABEL2);
+    }
+    return err;
 }
 
 
@@ -112,6 +115,7 @@ esp_err_t fatfs_mount_webapp() {
         ESP_LOGE(TAG, "Failed to mount FATFS '%s' (%s)", FATFS_LABEL2, esp_err_to_name(err));
         return err;
     }
+    webapp_mounted = true;
     ESP_LOGI(TAG, "FATFS '%s' mounted at '%s'", FATFS_LABEL2, FATFS_PATH2);
     return ESP_OK;
 }

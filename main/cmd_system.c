@@ -313,6 +313,8 @@ static int do_sysinfo(int argc, char** argv)
     
     printf("  S/N:           %s\n", snumber);
     printf("  model:         %s\n", model);
+    printf("  board:         %s\n", DEVICE_STRING);
+    printf("  firmware:      %s\n", VERSION_STRING);
     printf("  cores:         %d\n", info.cores);
     printf("  features:      %s%s%s%s%ld%s\n",
            info.features & CHIP_FEATURE_WIFI_BGN ? "802.11bgn" : "",

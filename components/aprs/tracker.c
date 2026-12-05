@@ -18,6 +18,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include "defines.h"
 #include "config.h"
 #include "ax25.h"
@@ -39,7 +40,10 @@ posdata_t prev_pos_gps;
 int16_t course=-1, prev_course=-1, prev_gps_course=-1;
 
 static fbq_t* outframes = NULL;   
-static fbq_t* gate = NULL; 
+static fbq_t* gate = NULL;
+static SemaphoreHandle_t tracker_lock;
+static bool tracker_enabled;
+static _Atomic uint32_t tracker_generation;
 
 static bool maxpause_reached = false;
 static uint8_t pause_count = 0;
@@ -84,7 +88,21 @@ uint32_t tracker_posReports()
  ***********************************************************/
 
 void tracker_setGate(FBQ* gt)
-  { gate = gt; }
+{
+    if (!tracker_lock)
+        return;
+    xSemaphoreTake(tracker_lock, portMAX_DELAY);
+    gate = gt;
+    xSemaphoreGive(tracker_lock);
+}
+
+/* Avoid blocking a profile change behind a full transmit or iGate queue. */
+static void queue_report(FBQ *queue, FBUF packet)
+{
+    packet.tracker_generation = atomic_load(&tracker_generation);
+    if (!fbq_try_put(queue, packet))
+        fbuf_release(&packet);
+}
 
 
   
@@ -92,12 +110,28 @@ void tracker_setGate(FBQ* gt)
  * Force position report
  ***********************************************************/
 
+/* Hold the lock through packet creation so a profile change can stop
+ * new tracker frames before it changes the station identity or position. */
+static bool tracker_begin_report(void)
+{
+    if (!tracker_lock)
+        return false;
+    xSemaphoreTake(tracker_lock, portMAX_DELAY);
+    if (tracker_enabled)
+        return true;
+    xSemaphoreGive(tracker_lock);
+    return false;
+}
+
 void tracker_posReport()
 {
-    if (!gps_is_fixed())
+    if (!tracker_begin_report())
         return;
-    report_station_position(&gps_current_pos, false);
-    activate_tx();
+    if (gps_is_fixed()) {
+        report_station_position(&gps_current_pos, false);
+        activate_tx();
+    }
+    xSemaphoreGive(tracker_lock);
 }
 
 
@@ -118,9 +152,13 @@ static void report_object(int8_t, bool);
 
 void tracker_addObject()
 {  
-    if (!gps_is_fixed())
+    if (!tracker_begin_report())
         return;
-          
+    if (!gps_is_fixed()) {
+        xSemaphoreGive(tracker_lock);
+        return;
+    }
+
     if (nObjects >= MAX_OBJECTS)  
          report_object(nextObj, false); /* Delete existing object */
     else
@@ -130,14 +168,19 @@ void tracker_addObject()
     report_object(nextObj, true);
     nextObj = (nextObj + 1) % MAX_OBJECTS;
     activate_tx();
+    xSemaphoreGive(tracker_lock);
 }
 
 
 void tracker_clearObjects()
-{ 
+{
+    if (!tracker_begin_report())
+        return;
     report_objects(false);
-    nObjects = 0; nextObj = 0;
+    nObjects = 0;
+    nextObj = 0;
     activate_tx();
+    xSemaphoreGive(tracker_lock);
 }
 
 
@@ -178,72 +221,79 @@ static TaskHandle_t trackert = NULL;
  * main thread for tracking
  ***************************************************************/
 
-static void tracker(void* arg) 
+static void tracker(void* arg)
 {
-    uint8_t t;    
+    (void)arg;
     sleepMs(2000);
-    ESP_LOGI(TAG, "Starting tracker task");
-    uint16_t st_count = get_u16_param("STATUSTIME", DFL_STATUSTIME); 
-    gps_on();    
-    if (!TRACKER_TRX_ONDEMAND)
-       radio_require();
-    while (GET_BOOL_PARAM("TRACKER.on", DFL_TRACKER_ON))
-    {
-       /*
-        * Wait for a fix on position. But with timeout to allow status and 
-        * object reports to be sent. 
-        */  
-        gps_getstored();
-        uint16_t statustime = get_u16_param("STATUSTIME", DFL_STATUSTIME); 
-        waited = gps_wait_fix( GPS_TIMEOUT * TRACKER_SLEEP_TIME * TIMER_RESOLUTION);
-        if (!gps_is_fixed())
-           st_count += GPS_TIMEOUT-1; 
-        
-        /*
-         * Send status report and object reports.
-         */
-        if (++st_count >= statustime) {
-           report_status(&gps_current_pos);
-           st_count = 0;
-           report_objects(true);
-           activate_tx();
-        }       
+    uint16_t st_count = get_u16_param("STATUSTIME", DFL_STATUSTIME);
+    bool started = false;
 
-        /*
-         * Send position report
-         */  
+    xSemaphoreTake(tracker_lock, portMAX_DELAY);
+    if (tracker_enabled) {
+        ESP_LOGI(TAG, "Starting tracker task");
+#if !defined(ARCTIC4_UHF)
+        afsk_rx_enable();
+#endif
+        gps_on();
+        if (!TRACKER_TRX_ONDEMAND)
+            radio_require();
+        started = true;
+    }
+    while (tracker_enabled) {
+        uint32_t generation = atomic_load(&tracker_generation);
+        gps_getstored();
+        uint16_t statustime = get_u16_param("STATUSTIME", DFL_STATUSTIME);
+        xSemaphoreGive(tracker_lock);
+
+        /* The profile can change while waiting for the GNSS fix. */
+        bool waited_for_fix = gps_wait_fix(GPS_TIMEOUT * TRACKER_SLEEP_TIME * TIMER_RESOLUTION);
+        xSemaphoreTake(tracker_lock, portMAX_DELAY);
+        if (!tracker_enabled || generation != atomic_load(&tracker_generation))
+            continue;
+        waited = waited_for_fix;
+
+        if (!gps_is_fixed())
+            st_count += GPS_TIMEOUT - 1;
+
+        if (++st_count >= statustime) {
+            report_status(&gps_current_pos);
+            st_count = 0;
+            report_objects(true);
+            activate_tx();
+        }
+
         if (gps_is_fixed()) {
-           if (should_update(&prev_pos_gps, &prev_pos, &gps_current_pos)) {
-              if (GET_BOOL_PARAM("REPORT.BEEP.on", DFL_REPORT_BEEP_ON)) 
-                 { beep(10); }
-                 
-              /* Transmit it */
-              report_station_position(&gps_current_pos, false);
-              prev_pos = gps_current_pos;                      
-           }
-           else
-              /* Don't transmit it */
-              report_station_position(&gps_current_pos, true);
-        
-           prev_pos_gps = gps_current_pos;
-           activate_tx();
-           t = TRACKER_SLEEP_TIME;
- 
-           t = (t > GPS_FIX_TIME) ?
-               t - GPS_FIX_TIME : 1;
-        
-           sleepMs(t * TIMER_RESOLUTION); 
-           sleepMs(GPS_FIX_TIME * TIMER_RESOLUTION);   
+            if (should_update(&prev_pos_gps, &prev_pos, &gps_current_pos)) {
+                if (GET_BOOL_PARAM("REPORT.BEEP.on", DFL_REPORT_BEEP_ON))
+                    beep(10);
+                report_station_position(&gps_current_pos, false);
+                prev_pos = gps_current_pos;
+            } else {
+                report_station_position(&gps_current_pos, true);
+            }
+
+            prev_pos_gps = gps_current_pos;
+            activate_tx();
+            unsigned sleep_ticks = TRACKER_SLEEP_TIME > GPS_FIX_TIME
+                                   ? TRACKER_SLEEP_TIME : GPS_FIX_TIME + 1;
+            xSemaphoreGive(tracker_lock);
+            /* tracker_off() wakes this delay. */
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(sleep_ticks * TIMER_RESOLUTION));
+            xSemaphoreTake(tracker_lock, portMAX_DELAY);
         }
     }
-    gps_off();
-    afsk_rx_disable();
-    if (!TRACKER_TRX_ONDEMAND)
-        radio_release();
+    if (started) {
+        gps_off();
+#if !defined(ARCTIC4_UHF)
+        afsk_rx_disable();
+#endif
+        if (!TRACKER_TRX_ONDEMAND)
+            radio_release();
+    }
     trackert = NULL;
+    xSemaphoreGive(tracker_lock);
     vTaskDelete(NULL);
 }
-
 
 
 /***************************************************************
@@ -256,6 +306,8 @@ void tracker_init(FBQ *q)
     outframes = q; 
     prev_pos.timestamp=0;
     prev_pos_gps.timestamp=0;
+    static StaticSemaphore_t lock_storage;
+    tracker_lock = xSemaphoreCreateMutexStatic(&lock_storage);
     if (GET_BOOL_PARAM("TRACKER.on", DFL_TRACKER_ON))
         tracker_on();
 }
@@ -266,30 +318,49 @@ void tracker_init(FBQ *q)
  *  Turn tracking on
  *********************************************************/
 
-void tracker_on() 
+void tracker_on()
 {
-    if (trackert == NULL) {
-        /* A tracker also listens. The heard-station list, the receive splash
-         * and the Heard tab all come from the AFSK decoder, and
-         * afsk_rx_start() is a no-op while the decoder is not enabled - which
-         * is why a box in tracker profile used to hear nothing at all even
-         * though the radio was already on for transmitting. */
-        afsk_rx_enable();
-        xTaskCreatePinnedToCore(&tracker, "APRS Tracker", 
-            STACK_TRACKER, NULL, NORMALPRIO, &trackert, CORE_TRACKER);
+    if (!tracker_lock)
+        return;
+    xSemaphoreTake(tracker_lock, portMAX_DELAY);
+    if (!tracker_enabled) {
+        tracker_enabled = true;
+        if (trackert == NULL &&
+            xTaskCreatePinnedToCore(tracker, "APRS Tracker", STACK_TRACKER, NULL,
+                                    NORMALPRIO, &trackert, CORE_TRACKER) != pdPASS) {
+            tracker_enabled = false;
+            ESP_LOGE(TAG, "Could not start tracker task");
+        }
     }
+    xSemaphoreGive(tracker_lock);
+}
+
+void tracker_off()
+{
+    if (!tracker_lock)
+        return;
+    xSemaphoreTake(tracker_lock, portMAX_DELAY);
+    tracker_enabled = false;
+    atomic_fetch_add(&tracker_generation, 1);
+    if (trackert)
+        xTaskNotifyGive(trackert);
+    xSemaphoreGive(tracker_lock);
 }
 
 
-/**********************************************************
- * Turn tracking off 
- **********************************************************/
 
-void tracker_off()
-{     
-} 
-
-
+/* Discard a tracker report queued before the most recent profile change. */
+bool tracker_discard_stale_frame(FBUF *frame)
+{
+    uint8_t tag = fbuf_getTag(frame);
+    if (tag != SRC_TRACKER && tag != SRC_TRACKER_ALT)
+        return false;
+    if (GET_BOOL_PARAM("TRACKER.on", DFL_TRACKER_ON) &&
+        frame->tracker_generation == atomic_load(&tracker_generation))
+        return false;
+    fbuf_release(frame);
+    return true;
+}
 
 /*********************************************************************
  * Activate transmitter - 
@@ -460,7 +531,7 @@ static void report_status(posdata_t* pos)
         encrypt_packet(&packet);
    
     /* Send packet */
-    fbq_put(outframes, packet);
+    queue_report(outframes, packet);
 }
 
 
@@ -540,18 +611,18 @@ static void report_station_position(posdata_t* pos, bool no_tx)
     
     if (!no_tx) 
        /* Transmit it on radio */
-       fbq_put(outframes, fbuf_newRef(&packet, SRC_TRACKER));
+       queue_report(outframes, fbuf_newRef(&packet, SRC_TRACKER));
 
 #if defined(ARCTIC4_UHF)  
     if (!no_tx && GET_BOOL_PARAM("DIGIPEATER.on", DFL_DIGIPEATER_ON) 
                && GET_BOOL_PARAM("LORA_ALT.on", DFL_LORA_ALT_ON))
        /* If digipeating on alternative SF, send it there too */
-       fbq_put(outframes, fbuf_newRef(&packet, SRC_DIGIPEATER));
+       queue_report(outframes, fbuf_newRef(&packet, SRC_TRACKER_ALT));
 #endif
        
     if (!no_tx && gate != NULL && igtrack) 
        /* Also send it through igate if igtrack is on */
-       fbq_put(gate, packet);
+       queue_report(gate, packet);
     
     else {
        fbuf_release(&packet);
@@ -589,7 +660,7 @@ static void report_object_position(posdata_t* pos, char* id, bool add)
         encrypt_packet(&packet);
     
     /* Send packet */
-    fbq_put(outframes, packet);
+    queue_report(outframes, packet);
 }
 
 

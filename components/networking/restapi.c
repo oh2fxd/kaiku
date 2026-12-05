@@ -18,6 +18,7 @@
 
 #include "defines.h"
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <fcntl.h>
 #include "esp_http_server.h"
@@ -38,6 +39,7 @@
 #include "trex.h"
 #include "esp_crt_bundle.h"
 #include "cert.h"
+#include "mbedtls/constant_time.h"
 
 
 #define SCRATCH_BUFSIZE (10240)
@@ -291,14 +293,38 @@ esp_err_t rest_get_input(httpd_req_t *req,  char **buf, int *size)
  * Typically used through macro (see restapi.h)
  *******************************************************************************************/
 
-esp_err_t rest_AUTH(httpd_req_t *req) {
-    /* The REST API is open on the local network. The HMAC scheme is still
-     * implemented in security.c and the API.KEY parameter still exists, but
-     * nothing requires it: the device is reachable by anyone who can reach
-     * its network, which is the trust model for a ham radio appliance on the
-     * shack LAN. Do not expose the web UI to the internet. */
-    (void) req;
-    return ESP_OK;
+#define BEARER_PREFIX "Bearer "
+
+bool rest_valid_api_key(const char *key)
+{
+    size_t length = strlen(key);
+    if (length < REST_API_KEY_MIN_LEN || length > REST_API_KEY_MAX_LEN)
+        return false;
+    for (size_t i = 0; i < length; i++) {
+        if (key[i] < '!' || key[i] > '~')
+            return false;
+    }
+    return true;
+}
+
+esp_err_t rest_AUTH(httpd_req_t *req)
+{
+    char key[REST_API_KEY_MAX_LEN + 2] = {0};
+    char header[sizeof(BEARER_PREFIX) + REST_API_KEY_MAX_LEN];
+    const size_t prefix_length = sizeof(BEARER_PREFIX) - 1;
+
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    get_str_param("API.KEY", key, sizeof(key), NULL);
+    if (rest_valid_api_key(key) &&
+        httpd_req_get_hdr_value_str(req, "Authorization", header, sizeof(header)) == ESP_OK &&
+        strncasecmp(header, BEARER_PREFIX, prefix_length) == 0 &&
+        strlen(header + prefix_length) == strlen(key) &&
+        mbedtls_ct_memcmp(header + prefix_length, key, strlen(key)) == 0)
+        return ESP_OK;
+
+    httpd_resp_set_hdr(req, "WWW-Authenticate", "Bearer realm=\"Kaiku\"");
+    httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "A valid Kaiku API key is required");
+    return ESP_FAIL;
 }
 
 
@@ -313,15 +339,13 @@ esp_err_t rest_JSON_input(httpd_req_t *req,  cJSON **json)
     char *buf;
     int size;
     
-    if (rest_get_input(req, &buf, &size) == ESP_FAIL)
+    if (rest_AUTH(req) != ESP_OK || rest_get_input(req, &buf, &size) != ESP_OK)
         return ESP_FAIL;
     
-    /* Payload MAC is not required either: the API is open on the LAN, see
-     * rest_AUTH() above. */
-    (void) size;
-    
-    *json = cJSON_Parse(buf);
-    if (*json==NULL) {
+    *json = cJSON_ParseWithLengthOpts(buf, size + 1, NULL, true);
+    if (!cJSON_IsObject(*json)) {
+        cJSON_Delete(*json);
+        *json = NULL;
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Failed to parse JSON payload");
         return ESP_FAIL;
     }

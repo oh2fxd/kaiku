@@ -58,6 +58,17 @@ int main(void)
           "=3345.00S/15112.00W-",
           true, -33.7500, -151.2000, '/', '-', -1, -1);
 
+    check("out of range", "!9961.00N/18161.00E>",
+          false, 0, 0, 0, 0, -1, -1);
+    check("invalid separators", "!6513x50N/02701x44E>",
+          false, 0, 0, 0, 0, -1, -1);
+    check("coordinate boundary", "!9000.00N/18000.00E>",
+          true, 90, 180, '/', '>', -1, -1);
+    check("beyond the pole", "!9000.01N/18000.00E>",
+          false, 0, 0, 0, 0, -1, -1);
+    check("invalid base-91", "!/~(1CTk!!>7B ",
+          false, 0, 0, 0, 0, -1, -1);
+
     /* Status packet: no position */
     check("status text",
           ">010000zFW=AT v4.2 / VBATT=4.2 (99%)",
