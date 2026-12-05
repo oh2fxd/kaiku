@@ -246,9 +246,20 @@ The webserver uses HTTPS (SSL/TLS) with a self-signed certificate. This means th
 
 ## Flashing a prebuilt image
 
-There are no published binaries for this fork. Build from source with
-`idf.py build` and flash with `idf.py -p <port> flash`, which writes the
-bootloader, the partition table, the firmware and the web UI in one go.
+[GitHub releases](https://github.com/oh2fxd/kaiku/releases) publish matching
+`Kaiku.bin` and `webapp.bin` images for the LilyGo T-TWR Plus 2.1 (ESP32-S3,
+16 MB flash). Use both assets from the same release. For example, on a
+Wi-Fi-connected device, set both URLs in the USB console and start OTA.
+
+```text
+fw-url https://github.com/oh2fxd/kaiku/releases/download/v4.17/Kaiku.bin
+fw-webapp-url https://github.com/oh2fxd/kaiku/releases/download/v4.17/webapp.bin
+fw-upgrade
+```
+
+If an older build cannot download both images, update over USB. Build the
+project with `idf.py build` and run `idf.py -p <port> flash`, which writes the
+bootloader, partition table, firmware and web UI together.
 
 For a bare `esptool` flash the offsets are the ones in `flash_all.sh`:
 
