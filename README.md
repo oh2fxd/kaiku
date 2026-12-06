@@ -246,20 +246,32 @@ The webserver uses HTTPS (SSL/TLS) with a self-signed certificate. This means th
 
 ## Flashing a prebuilt image
 
-[GitHub releases](https://github.com/oh2fxd/kaiku/releases) publish matching
-`Kaiku.bin` and `webapp.bin` images for the LilyGo T-TWR Plus 2.1 (ESP32-S3,
-16 MB flash). Use both assets from the same release. For example, on a
-Wi-Fi-connected device, set both URLs in the USB console and start OTA.
+[GitHub releases](https://github.com/oh2fxd/kaiku/releases) publish our
+matching `Kaiku.bin` and `webapp.bin` images for the LilyGo T-TWR Plus 2.1
+(ESP32-S3, 16 MB flash). Use both assets from the same release.
+
+### GitHub OTA
+
+Starting with Kaiku v4.18, connect the device to Wi-Fi and run `fw-upgrade`.
+With both manual URL settings blank, Kaiku reads
+[`fw/current.json`](fw/current.json) once and uses the two assets from that
+release. If the device is already on that version or newer, it skips the
+update. The update starts only when triggered.
+
+Users on v4.17, or users who want to select a specific release, can set both
+URLs explicitly before starting OTA:
 
 ```text
-fw-url https://github.com/oh2fxd/kaiku/releases/download/v4.17/Kaiku.bin
-fw-webapp-url https://github.com/oh2fxd/kaiku/releases/download/v4.17/webapp.bin
+fw-url https://github.com/oh2fxd/kaiku/releases/download/v4.18/Kaiku.bin
+fw-webapp-url https://github.com/oh2fxd/kaiku/releases/download/v4.18/webapp.bin
 fw-upgrade
 ```
 
-If an older build cannot download both images, update over USB. Build the
-project with `idf.py build` and run `idf.py -p <port> flash`, which writes the
-bootloader, partition table, firmware and web UI together.
+On v4.18 and later, run `fw-url reset` and `fw-webapp-url reset` to restore the
+default GitHub source on the LilyGo T-TWR Plus 2.1. Other board configurations
+use explicit URLs for their own builds. If an older build cannot download both
+images, use USB. Build with `idf.py build` and run `idf.py -p <port> flash`
+to install the bootloader, partition table, firmware and web UI together.
 
 For a bare `esptool` flash the offsets are the ones in `flash_all.sh`:
 

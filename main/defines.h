@@ -10,7 +10,7 @@
 
 
 /* Version of software */
-#define VERSION_SSTRING "4.17"
+#define VERSION_SSTRING "4.18"
 #define VERSION_STRING  "v" VERSION_SSTRING
 
 

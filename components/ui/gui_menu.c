@@ -236,33 +236,38 @@ extern bool _popup;
  * Firmware upgrade
  *************************************************/
 
-void gui_fwupgrade()
+static void firmware_popup(const char *title, const char *detail)
 {
-    _popup = true; 
-    disp_clear(); 
-    disp_frame(60); 
+    _popup = true;
+    disp_clear();
+    disp_frame(60);
     disp_setBoldFont(true);
     disp_setHighFont(true, false);
-    disp_writeText(10,10, "Firmware");
-    disp_writeText(10,28, "Upgrade...");
+    disp_writeText(10, 10, title);
+    if (detail)
+        disp_writeText(10, 28, detail);
     disp_setHighFont(false, false);
     disp_setBoldFont(false);
     disp_flush();
 }
 
+void gui_fwupgrade()
+{
+    firmware_popup("Firmware", "Upgrade...");
+}
+
 void gui_fwsuccess()
 {
-    _popup = true; 
-    disp_clear(); 
-    disp_frame(60); 
-    disp_setBoldFont(true);
-    disp_setHighFont(true, false);
-    disp_writeText(10,10, "Success!");
-    disp_setHighFont(false, false);
-    disp_setBoldFont(false);
-    disp_flush();
-}    
-    
+    firmware_popup("Success!", NULL);
+}
+
+void gui_fwcheck_result(bool current)
+{
+    firmware_popup(current ? "Already" : "OTA failed", current ? "current" : NULL);
+    sleepMs(2000);
+    _popup = false;
+}
+
 
 /*************************************************
  * Welcome message
@@ -357,7 +362,8 @@ static void mhandle_wifi(void* x) {
 
 
 static void mhandle_fwupgrade(void* x) {
-    if (firmware_upgrade()==ESP_OK)
+    bool installed;
+    if (firmware_upgrade(&installed) == ESP_OK && installed)
         esp_restart();
 }
 

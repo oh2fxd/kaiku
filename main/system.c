@@ -18,6 +18,7 @@
 #include <time.h>
 #include <sys/time.h>
 #include <string.h>
+#include "cJSON.h"
 #include "defines.h" 
 #include "esp_wifi.h"
 #include "system.h"
@@ -159,21 +160,27 @@ static esp_err_t _http_event_handler(esp_http_client_event_t *evt)
  ******************************************************************************/
 
 #define WEBAPP_PARTITION_LABEL "webapp"
+#define OTA_URL_SIZE 256
+
+typedef struct {
+    char firmware[OTA_URL_SIZE];
+    char webapp[OTA_URL_SIZE];
+} ota_urls_t;
 
 typedef struct {
     uint8_t *image;
     size_t capacity;
     size_t received;
     bool overflow;
-} webapp_download_t;
+} ota_download_t;
 
-static esp_err_t webapp_download_event(esp_http_client_event_t *event)
+static esp_err_t ota_download_event(esp_http_client_event_t *event)
 {
     if (event->event_id != HTTP_EVENT_ON_DATA ||
         esp_http_client_get_status_code(event->client) != 200)
         return ESP_OK;
 
-    webapp_download_t *download = event->user_data;
+    ota_download_t *download = event->user_data;
     size_t length = event->data_len;
     if (download->overflow || length > download->capacity - download->received) {
         download->overflow = true;
@@ -185,22 +192,22 @@ static esp_err_t webapp_download_event(esp_http_client_event_t *event)
     return ESP_OK;
 }
 
-static esp_err_t download_webapp(const char *url, const char *cert_pem,
-                                 webapp_download_t *download)
+static esp_err_t download_ota_url(const char *url, const char *cert_pem,
+                                  ota_download_t *download)
 {
     if (strncmp(url, "https://", 8) != 0)
         return ESP_ERR_INVALID_ARG;
 
     esp_http_client_config_t config = {
         .url = url,
-        .event_handler = webapp_download_event,
+        .event_handler = ota_download_event,
         .user_data = download,
         .buffer_size = 4096,
         .buffer_size_tx = 8192,
         .max_redirection_count = 5,
         .timeout_ms = 20000,
     };
-    if (cert_pem[0] == '\0')
+    if (!cert_pem)
         config.crt_bundle_attach = esp_crt_bundle_attach;
     else
         config.cert_pem = cert_pem;
@@ -214,10 +221,99 @@ static esp_err_t download_webapp(const char *url, const char *cert_pem,
         (esp_http_client_get_status_code(client) != 200 ||
          esp_http_client_get_transport_type(client) != HTTP_TRANSPORT_OVER_SSL ||
          !esp_http_client_is_complete_data_received(client) ||
-         download->overflow || download->received != download->capacity))
+         download->overflow))
         err = ESP_ERR_INVALID_SIZE;
     esp_http_client_cleanup(client);
     return err;
+}
+
+#if defined(CONFIG_T_TWR_21)
+#define KAIKU_OTA_MANIFEST "https://raw.githubusercontent.com/oh2fxd/kaiku/master/fw/current.json"
+#define KAIKU_OTA_RELEASES "https://github.com/oh2fxd/kaiku/releases/download/"
+#define KAIKU_OTA_BOARD "lilygo-t-twr-plus-2.1"
+#define MANIFEST_MAX_SIZE 512
+
+static bool parse_release_version(const char *version, unsigned parts[3])
+{
+    if (!version || *version++ != 'v')
+        return false;
+    for (size_t i = 0; i < 3; i++) {
+        size_t digits = strspn(version, "0123456789");
+        if (digits == 0 || digits > 4 || (digits > 1 && *version == '0'))
+            return false;
+        parts[i] = strtoul(version, NULL, 10);
+        version += digits;
+        if (*version == '\0')
+            return i > 0;
+        if (*version++ != '.')
+            return false;
+    }
+    return false;
+}
+
+static esp_err_t parse_ota_manifest(const char *body, size_t size, ota_urls_t *urls,
+                                    bool *current)
+{
+    cJSON *root = cJSON_ParseWithLengthOpts(body, size + 1, NULL, true);
+    if (!cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    const char *board = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "board"));
+    const char *tag = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "version"));
+    const char *firmware = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "firmware"));
+    const char *webapp = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "webapp"));
+    unsigned installed[3] = {0}, available[3] = {0};
+    esp_err_t err = ESP_ERR_INVALID_RESPONSE;
+
+    if (board && strcmp(board, KAIKU_OTA_BOARD) == 0 && firmware && webapp &&
+        parse_release_version(tag, available) &&
+        parse_release_version(VERSION_STRING, installed)) {
+        snprintf(urls->firmware, sizeof(urls->firmware), KAIKU_OTA_RELEASES "%s/Kaiku.bin", tag);
+        snprintf(urls->webapp, sizeof(urls->webapp), KAIKU_OTA_RELEASES "%s/webapp.bin", tag);
+        if (strcmp(urls->firmware, firmware) == 0 && strcmp(urls->webapp, webapp) == 0) {
+            /* Compare the first differing version component. Never downgrade by default. */
+            size_t i = 0;
+            while (i < 3 && installed[i] == available[i])
+                i++;
+            *current = i == 3 || installed[i] > available[i];
+            err = ESP_OK;
+        }
+    }
+
+    cJSON_Delete(root);
+    return err;
+}
+
+static esp_err_t resolve_ota_manifest(ota_urls_t *urls, bool *current)
+{
+    uint8_t *body = malloc(MANIFEST_MAX_SIZE + 1);
+    if (!body)
+        return ESP_ERR_NO_MEM;
+
+    ota_download_t download = { .image = body, .capacity = MANIFEST_MAX_SIZE };
+    esp_err_t err = download_ota_url(KAIKU_OTA_MANIFEST, NULL, &download);
+    if (err == ESP_OK) {
+        body[download.received] = '\0';
+        err = parse_ota_manifest((const char *)body, download.received, urls, current);
+    }
+    free(body);
+    return err;
+}
+#endif
+
+static esp_err_t resolve_ota_urls(ota_urls_t *urls, bool *current, bool *use_manifest)
+{
+    get_str_param("FW.URL", urls->firmware, sizeof(urls->firmware), DFL_FW_URL);
+    get_str_param("FW.WEBAPP.URL", urls->webapp, sizeof(urls->webapp), DFL_FW_WEBAPP_URL);
+#if defined(CONFIG_T_TWR_21)
+    if (!urls->firmware[0] && !urls->webapp[0]) {
+        *use_manifest = true;
+        return resolve_ota_manifest(urls, current);
+    }
+#endif
+    return urls->firmware[0] ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
 static esp_err_t write_webapp_image(const esp_partition_t *part, const uint8_t *image)
@@ -274,55 +370,33 @@ static esp_err_t replace_webapp(const esp_partition_t *part, const uint8_t *imag
 
 /******************************************************************************
  * Upgrade webapp over HTTPS.
- * Only runs if FW.WEBAPP.URL is configured.
+ * Runs when the chosen release or explicit configuration provides a web UI.
  ******************************************************************************/
 
-static esp_err_t webapp_upgrade(webapp_backup_t *backup)
+static esp_err_t webapp_upgrade(const char *url, const char *cert, webapp_backup_t *backup)
 {
-    char* url = malloc(256);
-    if (!url) return ESP_ERR_NO_MEM;
-
-    get_str_param("FW.WEBAPP.URL", url, 255, DFL_FW_WEBAPP_URL);
-    if (strlen(url) < 8) {
-        ESP_LOGI(TAG, "Webapp upgrade: FW.WEBAPP.URL not set, skipping");
-        free(url);
+    if (!url[0])
         return ESP_OK;
-    }
-
-    char* cert = malloc(BBUF_SIZE + 1);
-    if (!cert) {
-        free(url);
-        return ESP_ERR_NO_MEM;
-    }
-    get_str_param("FW.CERT", cert, BBUF_SIZE, NULL);
 
     const esp_partition_t *part = esp_partition_find_first(
         ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, WEBAPP_PARTITION_LABEL);
-    esp_err_t ret = ESP_ERR_NOT_FOUND;
-    if (part != NULL) {
-        webapp_download_t download = {
-            .image = heap_caps_malloc(part->size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
-            .capacity = part->size,
-        };
-        ret = ESP_ERR_NO_MEM;
-        if (download.image != NULL) {
-            ret = download_webapp(url, cert, &download);
-            if (ret == ESP_OK)
-                ret = replace_webapp(part, download.image, backup);
-            free(download.image);
-        }
-    }
+    if (!part)
+        return ESP_ERR_NOT_FOUND;
 
-    free(url);
-    free(cert);
-    if (ret == ESP_OK)
-        ESP_LOGI(TAG, "Webapp upgrade: done");
-    else
-        ESP_LOGE(TAG, "Webapp upgrade failed: %s", esp_err_to_name(ret));
+    ota_download_t download = {
+        .image = heap_caps_malloc(part->size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+        .capacity = part->size,
+    };
+    if (!download.image)
+        return ESP_ERR_NO_MEM;
 
-    return ret;
+    esp_err_t err = download_ota_url(url, cert, &download);
+    if (err == ESP_OK)
+        err = download.received == part->size ? replace_webapp(part, download.image, backup)
+                                             : ESP_ERR_INVALID_SIZE;
+    free(download.image);
+    return err;
 }
-
 
 /******************************************************************************
  * Upgrade firmware over HTTPS
@@ -341,15 +415,45 @@ static void fw_restore_radio()
 }
 
 
-static esp_err_t perform_firmware_upgrade(void)
-{ 
-    
+static esp_err_t perform_firmware_upgrade(bool *installed)
+{
     if (!wifi_isConnected()) {
-        ESP_LOGW(TAG, "Wifi not connected - cannot update");
+        ESP_LOGW(TAG, "Wi-Fi disconnected; cannot update");
         return ESP_ERR_INVALID_STATE;
     }
+
+    ota_urls_t *urls = malloc(sizeof(*urls));
+    if (!urls)
+        return ESP_ERR_NO_MEM;
+
+    bool current = false, use_manifest = false;
+    esp_err_t err = resolve_ota_urls(urls, &current, &use_manifest);
+    if (err != ESP_OK || current) {
+        free(urls);
+        if (err != ESP_OK)
+            ESP_LOGE(TAG, "Cannot resolve OTA update: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    char *custom_cert = NULL;
+    if (!use_manifest) {
+        custom_cert = malloc(BBUF_SIZE + 1);
+        if (!custom_cert) {
+            free(urls);
+            return ESP_ERR_NO_MEM;
+        }
+        get_str_param("FW.CERT", custom_cert, BBUF_SIZE + 1, NULL);
+    }
+    const char *cert = custom_cert && custom_cert[0] ? custom_cert : NULL;
+    if (cert && strlen(cert) < 10) {
+        ESP_LOGE(TAG, "OTA custom certificate is invalid");
+        free(custom_cert);
+        free(urls);
+        return ESP_ERR_INVALID_ARG;
+    }
+
 #if !defined(ARCTIC4_UHF)
-    afsk_rx_stop(); 
+    afsk_rx_stop();
     afsk_tx_stop();
     radio_on(false);
 #endif
@@ -357,78 +461,50 @@ static esp_err_t perform_firmware_upgrade(void)
     sleepMs(500);
     beeps("..-. .--");
     sleepMs(500);
-    
-    char* fwurl = malloc(256);
-    char* fwcert = malloc(BBUF_SIZE+1);
-    if (fwurl==NULL || fwcert==NULL) {
-        ESP_LOGW(TAG, "Cannot allocate buffer for certificate or url");
-        free(fwurl);
-        free(fwcert);
-        fw_restore_radio();
-        return ESP_ERR_NO_MEM;
-    }
-    
-    get_str_param("FW.URL", fwurl, 255, DFL_FW_URL);
-    get_str_param("FW.CERT", fwcert, BBUF_SIZE, NULL);
-    ESP_LOGI(TAG, "Fw upgrade: URL=%s", fwurl);
 
-    /* Upgrade webapp first, if a webapp URL is configured */
-    webapp_backup_t webapp_backup = {0};
-    esp_err_t ret = webapp_upgrade(&webapp_backup);
-    if (ret != ESP_OK) {
-        free(fwurl);
-        free(fwcert);
-        fw_restore_radio();
-        return ret;
+    webapp_backup_t backup = {0};
+    err = webapp_upgrade(urls->webapp, cert, &backup);
+    if (err == ESP_OK) {
+        esp_http_client_config_t config = {
+            .url = urls->firmware,
+            .cert_pem = cert,
+            .crt_bundle_attach = cert ? NULL : esp_crt_bundle_attach,
+            .event_handler = _http_event_handler,
+            .keep_alive_enable = true,
+            .max_redirection_count = 5,
+            .buffer_size = 4096,
+            .buffer_size_tx = 8192,
+            .timeout_ms = 20000,
+        };
+        esp_https_ota_config_t ota_config = { .http_config = &config };
+
+        BLINK_FWUPGRADE;
+        err = esp_https_ota(&ota_config);
     }
-    
-    esp_http_client_config_t config = {
-        .url = fwurl,
-        .cert_pem = fwcert,
-        .event_handler = _http_event_handler,
-        .keep_alive_enable = true,
-        .skip_cert_common_name_check = false,
-        /* GitHub release assets answer 302 to a CDN host whose signed query
-         * string is far longer than the 512 byte default request buffer. */
-        .max_redirection_count = 5,
-        .buffer_size = 4096,
-        .buffer_size_tx = 8192,
-        .timeout_ms = 20000
-    };   
-    esp_https_ota_config_t ota_config = {
-        .http_config = &config,
-    };
-    
-    if (fwcert == NULL || strlen(fwcert) < 10) {
-        config.cert_pem = NULL;
-        config.crt_bundle_attach = esp_crt_bundle_attach;
-    }
-        
-        
-    BLINK_FWUPGRADE;    
-    ret = esp_https_ota(&ota_config);
-    free(fwurl);
-    free(fwcert);
-    if (ret == ESP_OK) {
-        ESP_LOGW(TAG, "Fw upgrade ok..");
+    if (err == ESP_OK) {
+        *installed = true;
+        ESP_LOGW(TAG, "Firmware upgrade succeeded");
         gui_fwsuccess();
         sleepMs(500);
         beeps("--- -.-");
     } else {
-        ESP_LOGE(TAG, "Fw upgrade failed: %s (0x%x)", esp_err_to_name(ret), ret);
-        restore_webapp(&webapp_backup);
+        ESP_LOGE(TAG, "OTA failed: %s", esp_err_to_name(err));
+        restore_webapp(&backup);
         fw_restore_radio();
     }
-    
-    free(webapp_backup.image);
-    return ret;
+
+    free(backup.image);
+    free(custom_cert);
+    free(urls);
+    return err;
 }
 
-esp_err_t firmware_upgrade(void)
+esp_err_t firmware_upgrade(bool *installed)
 {
     static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
     static bool upgrading;
 
+    *installed = false;
     portENTER_CRITICAL(&lock);
     if (upgrading) {
         portEXIT_CRITICAL(&lock);
@@ -437,15 +513,15 @@ esp_err_t firmware_upgrade(void)
     upgrading = true;
     portEXIT_CRITICAL(&lock);
 
-    esp_err_t err = perform_firmware_upgrade();
+    esp_err_t err = perform_firmware_upgrade(installed);
+    if (!*installed)
+        gui_fwcheck_result(err == ESP_OK);
 
     portENTER_CRITICAL(&lock);
-    upgrading = err == ESP_OK;
+    upgrading = *installed;
     portEXIT_CRITICAL(&lock);
     return err;
-}             
-
-
+}
 
 
 /******************************************************************************

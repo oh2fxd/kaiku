@@ -78,6 +78,7 @@
  void gui_welcome(void);
  void gui_fwupgrade();
  void gui_fwsuccess();
+ void gui_fwcheck_result(bool current);
  void gui_setPause(int n);
 
  void menu_init(void);

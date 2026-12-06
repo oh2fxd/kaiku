@@ -589,10 +589,13 @@ static esp_err_t fwupgrade_put_handler(httpd_req_t *req) {
     CHECK_JSON_INPUT(req, root);
     
     cJSON_Delete(root);
-    if (firmware_upgrade() != ESP_OK) {
+    bool installed;
+    if (firmware_upgrade(&installed) != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "FW upgrade failed");
         return ESP_FAIL;
     }
+    if (!installed)
+        return httpd_resp_sendstr(req, "Kaiku is already current");
     httpd_resp_sendstr(req, "FW upgrade success");
     sleepMs(2000);
     esp_restart();

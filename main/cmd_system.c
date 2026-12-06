@@ -645,8 +645,15 @@ static int do_ptt(int argc, char** argv)
 static int do_fwupgrade(int argc, char** argv)
 {
     printf("*** Attempting firmware upgrade ***\n");
-    if (firmware_upgrade()==ESP_OK)
+    bool installed;
+    esp_err_t err = firmware_upgrade(&installed);
+    if (err != ESP_OK) {
+        printf("OTA failed: %s\n", esp_err_to_name(err));
+        return 1;
+    }
+    if (installed)
         esp_restart();
+    puts("Kaiku is already current.");
     return 0;
 }
 

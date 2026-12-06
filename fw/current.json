@@ -1,0 +1,6 @@
+{
+  "board": "lilygo-t-twr-plus-2.1",
+  "version": "v4.17",
+  "firmware": "https://github.com/oh2fxd/kaiku/releases/download/v4.17/Kaiku.bin",
+  "webapp": "https://github.com/oh2fxd/kaiku/releases/download/v4.17/webapp.bin"
+}

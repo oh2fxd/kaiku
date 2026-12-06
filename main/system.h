@@ -36,7 +36,8 @@ void get_device_serial(char *out_serial, size_t max_len);
 
 
 /* Firmware upgrade and shutdown */
-esp_err_t firmware_upgrade(void);
+/* On success, installed is false when the selected release is already current. */
+esp_err_t firmware_upgrade(bool *installed);
 void systemShutdown(void);
 
 /* Time */
