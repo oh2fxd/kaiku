@@ -14,6 +14,34 @@ switchable from the panel menu or the web UI.
 "Kaiku" is Finnish for *echo*: a beacon is your position echoing outward. It is
 not a place, a region or a role - the profile decides what the device does.
 
+KaikuTAC can connect to the LilyGo T-TWR 2.1 over BLE KISS. The GATT data
+profile and role status characteristic are documented in
+[`doc/KAIKUTAC-BLE.md`](doc/KAIKUTAC-BLE.md).
+
+## Kaiku device identity
+
+Kaiku is intended for use by other operators as well as OH2FXD. It runs on the
+LilyGo T-TWR 2.1 and supports both Tracker and iGate profiles. Proposed APRS
+device-identification details:
+
+| Field | Value |
+| --- | --- |
+| Vendor/author | OH2FXD |
+| Model | Kaiku |
+| Class | tracker |
+| OS | embedded |
+| Preferred TOCALL | `APKA?` (requested; allocation pending) |
+
+`APKA?` is a proposal, not the current default. The default destination will
+change only after the APRS device-identification maintainers allocate a TOCALL.
+
+## Repository and releases
+
+Kaiku source, firmware releases, and OTA assets are published to
+[`oh2fxd/kaiku`](https://github.com/oh2fxd/kaiku). The Arctic Tracker repository
+is upstream lineage and remains read-only for this project: do not push Kaiku
+changes or releases there.
+
 ## Building and first start
 
 ```sh
@@ -256,14 +284,17 @@ Starting with Kaiku v4.18, connect the device to Wi-Fi and run `fw-upgrade`.
 With both manual URL settings blank, Kaiku reads
 [`fw/current.json`](fw/current.json) once and uses the two assets from that
 release. If the device is already on that version or newer, it skips the
-update. The update starts only when triggered.
+update. The update starts only when triggered. New Kaiku releases update this
+manifest and publish matching `Kaiku.bin` and `webapp.bin` assets in
+`oh2fxd/kaiku`.
 
-Users on v4.17, or users who want to select a specific release, can set both
-URLs explicitly before starting OTA:
+Devices on v4.17 must set both URLs explicitly to update to v4.19; v4.17 does
+not read the GitHub manifest. Users who want to select a specific release can
+also set both URLs explicitly:
 
 ```text
-fw-url https://github.com/oh2fxd/kaiku/releases/download/v4.18/Kaiku.bin
-fw-webapp-url https://github.com/oh2fxd/kaiku/releases/download/v4.18/webapp.bin
+fw-url https://github.com/oh2fxd/kaiku/releases/download/v4.19/Kaiku.bin
+fw-webapp-url https://github.com/oh2fxd/kaiku/releases/download/v4.19/webapp.bin
 fw-upgrade
 ```
 
@@ -273,18 +304,78 @@ use explicit URLs for their own builds. If an older build cannot download both
 images, use USB. Build with `idf.py build` and run `idf.py -p <port> flash`
 to install the bootloader, partition table, firmware and web UI together.
 
-For a bare `esptool` flash the offsets are the ones in `flash_all.sh`:
+### USB update and verification
+
+For a LilyGo T-TWR Plus 2.1, build the Kaiku source revision you intend to
+install. Use a `/dev/serial/by-id/` path so reconnecting USB devices cannot
+silently swap `/dev/ttyACM0` and `/dev/ttyACM1`:
 
 ```sh
-python -m esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 \
-  --before default_reset --after hard_reset --no-stub write_flash \
-  --flash_mode dio --flash_size 16MB --flash_freq 80m \
-  0x0 bootloader.bin 0x8000 partition-table.bin 0x1e000 ota_data_initial.bin \
-  0x30000 Kaiku.bin 0x430000 webapp.bin
+. ~/esp/esp-idf-5.5/export.sh
+idf.py build
+ls -l /dev/serial/by-id/
 ```
 
-Flashing this firmware over a different one repartitions the flash, so any
-settings stored by the previous firmware are lost.
+Copy the chosen full path from that listing, then confirm the chip MAC before
+flashing. Match it to the device you intend to update using your LAN/device
+inventory; do not select a board by tty number alone.
+
+```sh
+read -rp 'Full Kaiku USB serial path: ' KAIKU_SERIAL_PORT
+python3 -m esptool --chip esp32s3 -p "$KAIKU_SERIAL_PORT" read-mac
+idf.py -p "$KAIKU_SERIAL_PORT" flash
+```
+
+The flash writes the bootloader, partition table, OTA slot marker, Kaiku app,
+and web UI from the same build. It does not erase NVS settings or the FAT
+filesystem. Do not run `erase-flash` for a routine update. Wait for the board
+to reboot before unplugging it.
+
+After boot, verify the HTTPS API on the LAN. Confirm `/api/info` reports the
+expected version and LilyGo T-TWR Plus 2.1 board, `/api/digi` reports the
+expected tracker or iGate role, and the iGate `/api/rx` history shows a fresh
+packet from the tracker. The device uses a self-signed TLS certificate and
+requires the configured API key for these endpoints. First verify the device
+IP/MAC pairing on your LAN. The following GET requests use `--insecure` because
+the device certificate is self-signed; use them only after checking that MAC
+pairing, and never put the API key directly in the command line:
+
+```sh
+read -rp 'Tracker IP: ' KAIKU_TRACKER_IP
+read -rp 'iGate IP: ' KAIKU_IGATE_IP
+read -rsp 'Kaiku API key: ' KAIKU_API_KEY; echo
+ip -4 neigh show to "$KAIKU_TRACKER_IP"
+ip -4 neigh show to "$KAIKU_IGATE_IP"
+for KAIKU_DEVICE_IP in "$KAIKU_TRACKER_IP" "$KAIKU_IGATE_IP"; do
+  curl --silent --show-error --insecure -H "Authorization: Bearer $KAIKU_API_KEY" "https://$KAIKU_DEVICE_IP/api/info"
+  curl --silent --show-error --insecure -H "Authorization: Bearer $KAIKU_API_KEY" "https://$KAIKU_DEVICE_IP/api/digi"
+done
+curl --silent --show-error --insecure -H "Authorization: Bearer $KAIKU_API_KEY" "https://$KAIKU_IGATE_IP/api/rx"
+unset KAIKU_API_KEY KAIKU_TRACKER_IP KAIKU_IGATE_IP KAIKU_DEVICE_IP
+```
+
+`/api/rx` includes precise station coordinates, so inspect its output locally
+and do not paste it into public logs. Check the timestamp of the tracker's
+entry or frame: a saved station entry alone does not prove a fresh packet.
+
+For a direct `esptool` flash, use the same build directory and offsets as
+`idf.py flash`:
+
+```sh
+KAIKU_BUILD_DIR="$PWD/build"
+python3 -m esptool --chip esp32s3 -p "$KAIKU_SERIAL_PORT" -b 460800 \
+  --before default-reset --after hard-reset --no-stub write-flash \
+  --flash-mode dio --flash-size 16MB --flash-freq 80m \
+  0x0 "$KAIKU_BUILD_DIR/bootloader/bootloader.bin" \
+  0x8000 "$KAIKU_BUILD_DIR/partition_table/partition-table.bin" \
+  0x1e000 "$KAIKU_BUILD_DIR/ota_data_initial.bin" \
+  0x30000 "$KAIKU_BUILD_DIR/Kaiku.bin" \
+  0x430000 "$KAIKU_BUILD_DIR/webapp.bin"
+```
+
+Only use these offsets and images for the LilyGo T-TWR Plus 2.1 build. A
+different board or partition layout needs its matching Kaiku build and flash
+map; routine updates between compatible Kaiku releases preserve settings.
 
 ## The command shell
 

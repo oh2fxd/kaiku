@@ -46,7 +46,16 @@ bool hdlc_enc_packets_waiting()
    { return !fbq_eof(&encoder_queue) || !BUFFER_EMPTY; }
 
 void hdlc_wait_idle()
-   { while (!hdlc_idle) WAIT_IDLE; }
+   {
+      /* Include queued frames, not only the current encoder operation. This
+       * matters to callers that enqueue a frame and immediately wait for TX. */
+      while (!fbq_eof(&encoder_queue) || !BUFFER_EMPTY || !hdlc_idle) {
+         if (hdlc_idle)
+            vTaskDelay(pdMS_TO_TICKS(1));
+         else
+            WAIT_IDLE;
+      }
+   }
 
 
  /***********************************************************

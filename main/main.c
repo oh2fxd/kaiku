@@ -33,6 +33,7 @@
 #include "stations.h"
 #include "restapi.h"
 #include "encryption.h"
+#include "kaiku_ble_kiss.h"
 
 #include "soc/gpio_sig_map.h"
 #include "driver/usb_serial_jtag.h"
@@ -203,6 +204,9 @@ static void startup(void* arg)
     radio_init();  
 #endif
     aprs_start_profiles(oq);
+#if defined(CONFIG_T_TWR_21) && !defined(ARCTIC4_UHF)
+    kaiku_ble_kiss_start();
+#endif
     mon_init();
     netmon_init();
     splash_init();
