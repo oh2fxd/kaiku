@@ -27,7 +27,12 @@
 
 
 
+#if defined(CONFIG_T_TWR_21)
+/* 16 frames at 9600 samples/s: about 427 ms of radio RX buffering. */
+#define BUF_SIZE       (16 * 1024)
+#else
 #define BUF_SIZE       64736   // set the maximum size of the pool in bytes
+#endif
 #define READ_LEN        1024   // set the size of the ADC conversion frame, in bytes.
 
 #define SAMPLE_FREQ     9600
