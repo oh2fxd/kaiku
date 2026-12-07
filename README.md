@@ -288,13 +288,13 @@ update. The update starts only when triggered. New Kaiku releases update this
 manifest and publish matching `Kaiku.bin` and `webapp.bin` assets in
 `oh2fxd/kaiku`.
 
-Devices on v4.17 must set both URLs explicitly to update to v4.19; v4.17 does
+Devices on v4.17 must set both URLs explicitly to update to v4.20; v4.17 does
 not read the GitHub manifest. Users who want to select a specific release can
 also set both URLs explicitly:
 
 ```text
-fw-url https://github.com/oh2fxd/kaiku/releases/download/v4.19/Kaiku.bin
-fw-webapp-url https://github.com/oh2fxd/kaiku/releases/download/v4.19/webapp.bin
+fw-url https://github.com/oh2fxd/kaiku/releases/download/v4.20/Kaiku.bin
+fw-webapp-url https://github.com/oh2fxd/kaiku/releases/download/v4.20/webapp.bin
 fw-upgrade
 ```
 
@@ -303,6 +303,19 @@ default GitHub source on the LilyGo T-TWR Plus 2.1. Other board configurations
 use explicit URLs for their own builds. If an older build cannot download both
 images, use USB. Build with `idf.py build` and run `idf.py -p <port> flash`
 to install the bootloader, partition table, firmware and web UI together.
+
+On a T-TWR Plus 2.1 Tracker, the v4.20 release was verified by upgrading
+over Wi-Fi from a USB test build that already included the memory fixes.
+The device used the public manifest, installed both images, rebooted into its
+second OTA slot, and reported v4.20 in the web UI API. On v4.18, an
+`esp-aes: Failed to allocate memory` message during OTA can prevent the
+device from downloading the fix. In that case, install v4.20 over USB first.
+
+For future releases, test on one board with the previous version installed.
+Run `fw-url reset`, `fw-webapp-url reset`, then `fw-upgrade` with Wi-Fi
+connected. After reboot, confirm the new version and role through the LAN API,
+load the web UI, and run `fw-upgrade` again to check that it reports
+`already current`. A successful build alone does not exercise this path.
 
 ### USB update and verification
 
