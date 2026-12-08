@@ -1,0 +1,86 @@
+'use strict';
+const assert = require('node:assert').strict;
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+async function main() {
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      innerHTML: '', textContent: '', classList: { toggle() {} },
+      addEventListener() {}, showModal() { this.open = true; }, open: false
+    });
+    return elements.get(id);
+  };
+  const malicious = '<img src=x onerror=alert(1)>';
+  let get = async path => path === '/api/info'
+    ? { ap: malicious, device: malicious, vbatt: malicious, battstatus: malicious }
+    : { mycall: 'N0CALL', version: 'test' };
+  const app = fs.readFileSync('webapp/app.js', 'utf8');
+  // Keep the production functions; omit only event registration / initial login.
+  const source = app.slice(0, app.indexOf("document.querySelectorAll('#nav button').forEach(b => {\n  b.onclick"));
+  const context = {
+    document: {
+      getElementById: element, querySelectorAll: () => [], querySelector: () => null
+    },
+    localStorage: { getItem: () => null, setItem() {} },
+    setInterval() { return 1; }, clearInterval() {},
+    setTimeout() { return 1; }, clearTimeout() {},
+    AT: { get: path => get(path) },
+  };
+  vm.runInNewContext(source + '\nglobalThis.api = {viewStatus, select, distance};', context, { timeout: 1000 });
+  await context.api.viewStatus(element('view'));
+  assert(!element('view').innerHTML.includes('<img'));
+  assert(element('view').innerHTML.includes('&lt;img'));
+  assert.equal(context.api.distance({ dist: malicious }), '&#8212;');
+
+  let resolveInfo, resolveAprs;
+  get = path => new Promise(resolve => {
+    if (path === '/api/info') resolveInfo = resolve;
+    if (path === '/api/aprs') resolveAprs = resolve;
+  });
+  const stale = context.api.select('status');
+  get = async () => ({ ap_0_ssid: 'safe' });
+  await context.api.select('wifi');
+  const newest = element('view').innerHTML;
+  resolveInfo({ device: 'STALE RESPONSE' });
+  resolveAprs({ mycall: 'N0CALL' });
+  await stale;
+  assert.equal(element('view').innerHTML, newest);
+  assert(newest.includes('<h2>WiFi</h2>'));
+
+  let options;
+  const net = { AbortSignal: { timeout(ms) { assert.equal(ms, 20000); return 'bounded'; } },
+    fetch: async (path, opt) => {
+      options = opt;
+      return { ok: true, text: async () => '{"ok":true}' };
+    } };
+  vm.runInNewContext(fs.readFileSync('webapp/net.js', 'utf8') + '\nglobalThis.api = AT;', net, { timeout: 1000 });
+  await net.api.get('/api/info');
+  assert.equal(options.signal, 'bounded');
+  let timeoutCallback, cleared = 0, aborted = false, rejectRequest = false;
+  const fallback = {
+    AbortSignal: {},
+    AbortController: class {
+      constructor() { this.signal = 'fallback-signal'; }
+      abort() { aborted = true; }
+    },
+    setTimeout(fn, ms) { assert.equal(ms, 20000); timeoutCallback = fn; return 42; },
+    clearTimeout(id) { assert.equal(id, 42); cleared++; },
+    fetch: async (path, opt) => {
+      assert.equal(opt.signal, 'fallback-signal');
+      if (rejectRequest) throw new Error('network failure');
+      return { ok: true, text: async () => '{"ok":true}' };
+    }
+  };
+  vm.runInNewContext(fs.readFileSync('webapp/net.js', 'utf8') + '\nglobalThis.api = AT;', fallback, { timeout: 1000 });
+  await fallback.api.get('/api/info');
+  assert.equal(cleared, 1);
+  timeoutCallback();
+  assert(aborted);
+  rejectRequest = true;
+  await assert.rejects(fallback.api.get('/api/info'), /network failure/);
+  assert.equal(cleared, 2);
+  console.log('PASS browser: status escaping, distance injection, stale view, timeout and fallback cleanup');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

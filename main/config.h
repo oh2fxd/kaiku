@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "esp_err.h"
 #include "default_param.h"
 
 uint32_t chipId(); 
@@ -17,7 +18,9 @@ int  config_open();
 void config_close();
 void delete_param(const char* key);
 void delete_all_param();
-void commit_param();
+esp_err_t commit_param(void);
+void config_clear_error(void);
+esp_err_t config_write_error(void);
 
 
 int   param_setting_str(int argc, char** argv, 
@@ -39,12 +42,12 @@ char* param_printBool(const char* key, bool dfl, char* buf);
 char* param_parseBool(const char* key, char* val, char* buf);
 char* param_parseStr(const char* key, char* val, const int size, const char* pattern, char* buf);
 
-void     set_byte_param(const char* key, const uint8_t val);
-void     set_u16_param(const char* key, const uint16_t val);
-void     set_i32_param(const char* key, const int32_t val);
-void     set_u32_param(const char* key, const uint32_t val);
-void     set_str_param(const char* key, const char* val);
-void     set_bin_param(const char* key, const void* val, const size_t len); 
+esp_err_t set_byte_param(const char* key, const uint8_t val);
+esp_err_t set_u16_param(const char* key, const uint16_t val);
+esp_err_t set_i32_param(const char* key, const int32_t val);
+esp_err_t set_u32_param(const char* key, const uint32_t val);
+esp_err_t set_str_param(const char* key, const char* val);
+esp_err_t set_bin_param(const char* key, const void* val, const size_t len);
 
 uint8_t  get_byte_param(const char* key, const uint8_t dfl);
 uint16_t get_u16_param(const char* key, const uint16_t dfl);

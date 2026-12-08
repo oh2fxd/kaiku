@@ -328,7 +328,7 @@ static void msg_receive (void *arg)
             uint8_t pid;
             uint8_t ndigis = ax25_decode_header(&frame, &from, &to, digis, &ctrl, &pid);
 
-            if (ctrl==FTYPE_UI) {
+            if (ndigis <= 7 && ctrl==FTYPE_UI) {
                 char fromstr[16];
                 char c = fbuf_getChar(&frame);
                 addr2str(fromstr, &from);
@@ -346,5 +346,4 @@ static void msg_receive (void *arg)
     sleepMs(100);
     vTaskDelete(NULL);
 }
-
 

@@ -90,16 +90,30 @@ void config_close() {
  * Delete entry/entries
  ********************************************************************************/
 
+static _Thread_local esp_err_t write_error;
+
+void config_clear_error(void) { write_error = ESP_OK; }
+esp_err_t config_write_error(void) { return write_error; }
+
+static esp_err_t record_write_error(esp_err_t err)
+{
+    if (err != ESP_OK) {
+        write_error = err;
+        ESP_LOGE(TAG, "Settings write failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
 void delete_param(const char* key) {
     esp_err_t err = nvs_erase_key(nvs, key); 
     if (err == ESP_ERR_NVS_NOT_FOUND)
         ESP_LOGI(TAG, "Key not found");
     else
-        ESP_ERROR_CHECK(err);
+        record_write_error(err);
 }
 
 void delete_all_param() {
-    ESP_ERROR_CHECK(nvs_erase_all(nvs));
+    record_write_error(nvs_erase_all(nvs));
 }
 
 
@@ -107,8 +121,8 @@ void delete_all_param() {
  * Commit changes
  ********************************************************************************/
 
-void commit_param() {
-    ESP_ERROR_CHECK(nvs_commit(nvs));
+esp_err_t commit_param(void) {
+    return record_write_error(nvs_commit(nvs));
 }
 
 
@@ -131,6 +145,7 @@ int param_setting_str (int argc, char** argv,
     if (argc < 2) {
         get_str_param(key, data, size, dfl);
         printf("'%s'\n", data);
+        free(data);
         return 1;
     }
     else {
@@ -412,28 +427,28 @@ char* param_parseBool(const char* key, char* val, char* buf)
  * Set entry of various types
  ********************************************************************************/
 
-void set_byte_param(const char* key, const uint8_t val) {
-    ESP_ERROR_CHECK(nvs_set_u8(nvs, key, val));
+esp_err_t set_byte_param(const char* key, const uint8_t val) {
+    return record_write_error(nvs_set_u8(nvs, key, val));
 }
 
-void set_u16_param(const char* key, const uint16_t val) {
-    ESP_ERROR_CHECK(nvs_set_u16(nvs, key, val));
+esp_err_t set_u16_param(const char* key, const uint16_t val) {
+    return record_write_error(nvs_set_u16(nvs, key, val));
 }
 
-void set_i32_param(const char* key, const int32_t val) {
-    ESP_ERROR_CHECK(nvs_set_i32(nvs, key, val));
+esp_err_t set_i32_param(const char* key, const int32_t val) {
+    return record_write_error(nvs_set_i32(nvs, key, val));
 }
 
-void set_u32_param(const char* key, const uint32_t val) {
-    ESP_ERROR_CHECK(nvs_set_u32(nvs, key, val));
+esp_err_t set_u32_param(const char* key, const uint32_t val) {
+    return record_write_error(nvs_set_u32(nvs, key, val));
 }
 
-void set_str_param(const char* key, const char* val) {
-    ESP_ERROR_CHECK(nvs_set_str(nvs, key, val));
+esp_err_t set_str_param(const char* key, const char* val) {
+    return record_write_error(nvs_set_str(nvs, key, val));
 }
 
-void set_bin_param(const char* key, const void* val, const size_t len) {
-    ESP_ERROR_CHECK(nvs_set_blob(nvs, key, val, len));
+esp_err_t set_bin_param(const char* key, const void* val, const size_t len) {
+    return record_write_error(nvs_set_blob(nvs, key, val, len));
 }
 
 
@@ -548,4 +563,3 @@ int get_bin_param(const char* key, void* buf, size_t size, const void* dfl) {
         ESP_ERROR_CHECK(err);
     return len;
 }
-

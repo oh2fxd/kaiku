@@ -9,6 +9,7 @@
 #include <inttypes.h>
 #include "defines.h"
 #include "system.h"
+#include "freertos/queue.h"
 
 #define NILPTR 0xFFFF
 
@@ -21,6 +22,7 @@
 #define SRC_USER         0x06
 #define SRC_SYSTEM       0x07
 #define SRC_TRACKER_ALT  0x08
+#define SRC_BLE          0x09
 #define SRC_DUPLICATE    0xFF
 
 #define fbuf_t FBUF
@@ -45,6 +47,7 @@ typedef struct _fb
    uint8_t   tag;
    void*     meta;
    uint32_t  tracker_generation;
+   uint32_t  ble_generation;
 }
 FBUF; 
 
@@ -69,7 +72,7 @@ uint16_t fbuf_read      (FBUF* b, uint16_t size, char *buf);
 void     fbuf_cleanFront(FBUF* b);
 void     fbuf_print     (FILE* f, FBUF* b); 
 void     fbuf_insert    (FBUF* b, FBUF* x, uint16_t pos);
-void     fbuf_connect   (FBUF* b, FBUF* x, uint16_t pos);
+bool     fbuf_connect   (FBUF* b, FBUF* x, uint16_t pos);
 void     fbuf_removeLast(FBUF* b);
 
 fbindex_t fbuf_usedSlots(void);
@@ -88,10 +91,7 @@ uint32_t fbuf_freeMem(void);
 
 typedef struct _fbq
 {
-  uint8_t size, index, cnt; 
-  semaphore_t length, capacity; 
-  cond_t lock;
-  FBUF *buf; 
+  QueueHandle_t queue;
 } FBQ;
 
 
@@ -120,8 +120,8 @@ uint8_t  fbqsw_publish(FBQSW_t* sw, FBUF buf);
 
 
  
-#define fbq_eof(q)    ( sem_getCount(((q)->capacity)) >= (q)->size )
-#define fbq_full(q)   ( sem_getCount(((q)->capacity)) == 0 )
+#define fbq_eof(q)    (uxQueueMessagesWaiting((q)->queue) == 0)
+#define fbq_full(q)   (uxQueueSpacesAvailable((q)->queue) == 0)
 
 
 #endif /* __FBUF_H__ */

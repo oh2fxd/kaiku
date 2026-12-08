@@ -1,4 +1,5 @@
 build/*
+build-review/
 managed_components
 *.old
 *.obj

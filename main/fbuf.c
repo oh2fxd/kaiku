@@ -35,7 +35,7 @@
 
 
 typedef struct _slot {
-   uint8_t   refcnt; 
+   uint16_t  refcnt;
    uint8_t   length; 
    fbindex_t next; 
    char      buf[FBUF_SLOTSIZE]; 
@@ -52,10 +52,10 @@ fbslot_t *_pool;
 
 
 static fbindex_t _free_slots = FBUF_SLOTS; 
+static portMUX_TYPE pool_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static void(*memFullError)(void) = NULL;
 
-static fbindex_t _split(fbindex_t islot, uint16_t pos);
 static fbindex_t _fbuf_newslot (void);
 static void _fbuf_releaseslot(fbindex_t i);
 
@@ -69,6 +69,7 @@ char* fbuf_showtag(char* buf, FBUF *b) {
         case SRC_DIGIPEATER: strcpy(buf, "DIGIPEATER"); break;
         case SRC_IGATE: strcpy(buf, "IGATE"); break;
         case SRC_USER: strcpy(buf, "USER"); break;
+        case SRC_BLE: strcpy(buf, "BLE"); break;
         case SRC_SYSTEM: strcpy(buf, "SYSTEM"); break;
         default: strcpy(buf, "UNKNOWN");
     }
@@ -77,13 +78,18 @@ char* fbuf_showtag(char* buf, FBUF *b) {
 
 
 fbindex_t fbuf_freeSlots()
-   { return _free_slots; }
+{
+    taskENTER_CRITICAL(&pool_lock);
+    fbindex_t n = _free_slots;
+    taskEXIT_CRITICAL(&pool_lock);
+    return n;
+}
 
 fbindex_t fbuf_usedSlots()
-   { return FBUF_SLOTS - _free_slots; }
+   { return FBUF_SLOTS - fbuf_freeSlots(); }
    
 uint32_t fbuf_freeMem()
-   { return (uint32_t) _free_slots * FBUF_SLOTSIZE; } 
+   { return (uint32_t) fbuf_freeSlots() * FBUF_SLOTSIZE; }
    
    
    
@@ -92,11 +98,9 @@ uint32_t fbuf_freeMem()
  * ISRs/threads. 
  * 
  * We also assume that FBUF objects are not accessed from interrupt handlers. 
- * That may change later. In that case, check if we need to protect parts of 
- * code by using locks/disabling interrupts. slots may be shared between
- * FBUF objects but it is complicated and this should be tested and 
- * analysed more. We should disallow writing to a FBUF that contains
- * shared slots.
+ * Slot ownership is protected across cores. Published/shared chains are
+ * immutable; each reader owns its own cursor. Connect/insert copy data
+ * instead of splitting links underneath other readers.
  */
 
 
@@ -112,7 +116,8 @@ void fbuf_errorHandler( void(*f)(void) )
  
 static fbindex_t _fbuf_newslot ()
 {
-    fbindex_t i; 
+    taskENTER_CRITICAL(&pool_lock);
+    fbindex_t i;
     for (i=0; i<FBUF_SLOTS; i++)
        if (_pool[i].refcnt == 0) 
        {
@@ -120,9 +125,11 @@ static fbindex_t _fbuf_newslot ()
            _pool[i].length = 0;
            _pool[i].next = NILPTR; 
            _free_slots--;
-           return i; 
+           taskEXIT_CRITICAL(&pool_lock);
+           return i;
        }
-    return NILPTR; 
+    taskEXIT_CRITICAL(&pool_lock);
+    return NILPTR;
 }
 
 
@@ -132,11 +139,13 @@ static fbindex_t _fbuf_newslot ()
  ******************************************************/
 
 static void _fbuf_releaseslot(fbindex_t i) {
+    taskENTER_CRITICAL(&pool_lock);
     if (_pool[i].refcnt > 0) {
         _pool[i].refcnt--;
         if (_pool[i].refcnt == 0)
             _free_slots++;
     }
+    taskEXIT_CRITICAL(&pool_lock);
 }
 
 
@@ -185,11 +194,13 @@ void fbuf_setTag(FBUF* bb, uint8_t tag) {
 void fbuf_new (FBUF* bb, uint8_t tag)
 {
     bb->head = bb->wslot = bb->rslot = _fbuf_newslot();
+    bb->rslot = NILPTR;
     bb->rpos = 0;
     bb->length = 0;
     bb->tag = tag;
     bb->meta = NULL;
     bb->tracker_generation = 0;
+    bb->ble_generation = 0;
 }
 
 
@@ -202,8 +213,10 @@ void fbuf_release(FBUF* bb)
 {
     fbindex_t b = bb->head;
     while (b != NILPTR) {
+       /* Read next before the last reference makes this slot reusable. */
+       fbindex_t next = _pool[b].next;
        _fbuf_releaseslot(b);
-       b = _pool[b].next; 
+       b = next;
     } 
     bb->head = bb->wslot = bb->rslot = NILPTR;
     bb->rpos = bb->length = 0;
@@ -218,19 +231,23 @@ void fbuf_release(FBUF* bb)
 FBUF fbuf_newRef(FBUF* bb, uint8_t tag)
 {
     FBUF newb;
+    taskENTER_CRITICAL(&pool_lock);
     fbindex_t b = bb->head;
     while (b != NILPTR) 
     {
-        _pool[b].refcnt++; 
+        configASSERT(_pool[b].refcnt > 0 && _pool[b].refcnt < UINT16_MAX);
+        _pool[b].refcnt++;
         b = _pool[b].next; 
     } 
     newb.head = bb->head; 
     newb.length = bb->length; 
     fbuf_reset(&newb);
-    newb.wslot = bb->wslot;
+    newb.wslot = bb->wslot = NILPTR;
     newb.tag = (tag==SRC_DUPLICATE ? bb->tag : tag);
     newb.meta = bb->meta;
     newb.tracker_generation = bb->tracker_generation;
+    newb.ble_generation = bb->ble_generation;
+    taskEXIT_CRITICAL(&pool_lock);
     return newb;
 }
 
@@ -241,7 +258,7 @@ FBUF fbuf_newRef(FBUF* bb, uint8_t tag)
  
 void fbuf_reset(FBUF* b)
 {
-    b->rslot = b->head; 
+    b->rslot = b->length == 0 ? NILPTR : b->head;
     b->rpos = 0;
 }
 
@@ -251,7 +268,7 @@ void fbuf_rseek(FBUF* b, const uint16_t pos)
    if (pos > b->length)
        return;
    fbuf_reset(b);
-   while (i > _pool[b->rslot].length) {
+   while (b->rslot != NILPTR && i >= _pool[b->rslot].length) {
         i -= _pool[b->rslot].length;
         b->rslot = _pool[b->rslot].next;
    }
@@ -268,6 +285,7 @@ void fbuf_rseek(FBUF* b, const uint16_t pos)
  
 void fbuf_putChar (FBUF* b, const char c)
 {
+    if (b->length == UINT16_MAX) return;
     /* if wslot is NIL it means that writing is not allowed */
     if (b->wslot == NILPTR) {
         printf("-no write-\n");
@@ -282,14 +300,14 @@ void fbuf_putChar (FBUF* b, const char c)
         if (newslot == NILPTR) {
             if (memFullError != NULL)
                (*memFullError)();
-            else
-               return;
+           return;
         }  
         b->wslot = _pool[b->wslot].next = newslot; 
         if (b->head == NILPTR)
             b->rslot = b->head = newslot;
     }
-    _pool[b->wslot].buf [pos] =  c; 
+    if (b->length == 0) b->rslot = b->head;
+    _pool[b->wslot].buf [pos] =  c;
     _pool[b->wslot].length++; 
     b->length++;
 }
@@ -307,31 +325,27 @@ void fbuf_putChar (FBUF* b, const char c)
  
 void fbuf_insert(FBUF* b, FBUF* x, uint16_t pos)
 {
-    fbindex_t islot = b->head;    
-    while (pos >= FBUF_SLOTSIZE) {
-        pos -= _pool[islot].length; 
-        if (pos > 0) 
-            islot = _pool[islot].next;
-    }
-
-    fbindex_t split = _split(islot, pos);
-    if (pos > 0 && split == NILPTR)
+    if (pos > b->length) return;
+    FBUF result, src = *b, extra = *x;
+    fbuf_new(&result, b->tag);
+    result.meta = b->meta;
+    result.tracker_generation = b->tracker_generation;
+    result.ble_generation = b->ble_generation;
+    fbuf_reset(&src);
+    fbuf_reset(&extra);
+    for (uint16_t i = 0; i < pos; i++)
+        fbuf_putChar(&result, fbuf_getChar(&src));
+    while (!fbuf_eof(&extra))
+        fbuf_putChar(&result, fbuf_getChar(&extra));
+    while (!fbuf_eof(&src))
+        fbuf_putChar(&result, fbuf_getChar(&src));
+    if (result.length != b->length + x->length) {
+        fbuf_release(&result);
         return;
-
-    /* Find last slot in x chain and increment reference count*/
-    fbindex_t xlast = x->head;
-    _pool[xlast].refcnt++;
-    while (_pool[xlast].next != NILPTR) {
-        xlast = _pool[xlast].next;
-        _pool[xlast].refcnt++;
     }
-
-    /* Insert x chain after islot */  
-    _pool[xlast].next = split; 
-    _pool[islot].next = x->head;
-    
-    b->wslot = x->wslot = NILPTR; // Disallow writing
-    b->length += x->length;
+    fbuf_release(b);
+    *b = result;
+    b->wslot = NILPTR;
 }
 
 
@@ -339,67 +353,36 @@ void fbuf_insert(FBUF* b, FBUF* x, uint16_t pos)
 
 /*****************************************************
  * Connect b buffer to x, at position pos. In practice
- * this mean that we get two buffers, with different
- * headers but with a shared last part. 
+ * the payload is copied so shared source chains stay immutable.
  * 
  * Note: After calling this, writing into the buffers
  * is not allowed. 
  *****************************************************/
 
-void fbuf_connect(FBUF* b, FBUF* x, uint16_t pos)
+bool fbuf_connect(FBUF* b, FBUF* x, uint16_t pos)
 {
-    fbindex_t islot = x->head;  
-    uint16_t p = pos;
-    while (p >= FBUF_SLOTSIZE) {
-        p -= _pool[islot].length; 
-        if (p > 0) 
-            islot = _pool[islot].next;
+    if (b == x || pos > x->length ||
+        (uint32_t)b->length + x->length - pos > UINT16_MAX) return false;
+    FBUF result, prefix = *b, src = *x;
+    fbuf_new(&result, b->tag);
+    if (result.head == NILPTR) return false;
+    result.meta = b->meta;
+    result.tracker_generation = b->tracker_generation;
+    result.ble_generation = b->ble_generation;
+    fbuf_reset(&prefix);
+    while (!fbuf_eof(&prefix))
+        fbuf_putChar(&result, fbuf_getChar(&prefix));
+    fbuf_rseek(&src, pos);
+    while (!fbuf_eof(&src))
+        fbuf_putChar(&result, fbuf_getChar(&src));
+    if (result.length != b->length + x->length - pos) {
+        fbuf_release(&result);
+        return false;
     }
-
-    fbindex_t split = _split(islot, p);
-    if (p > 0 && split == NILPTR)
-        return;
-
-    /* Find last slot of b and connect it to rest of x */
-    fbindex_t xlast = b->head;
-    while (_pool[xlast].next != NILPTR) 
-        xlast = _pool[xlast].next;
-
-    _pool[xlast].next = split;
-
-    /* Increment reference count of rest of x */
-    while (_pool[xlast].next != NILPTR) {
-        xlast = _pool[xlast].next;
-        _pool[xlast].refcnt++;
-    }
-
-    b->wslot = x->wslot = NILPTR; // Disallow writing
-    b->length = b->length + x->length - pos;
-}
-
-
-
-static fbindex_t _split(fbindex_t islot, uint16_t pos)
-{
-      if (pos == 0)
-          return _pool[islot].next;
-      fbindex_t newslot = _fbuf_newslot();
-      if (newslot == NILPTR) {
-          if (memFullError != NULL)
-              (*memFullError)();
-          return NILPTR;
-      }
-      _pool[newslot].next = _pool[islot].next;
-      _pool[islot].next = newslot;
-      _pool[newslot].refcnt = _pool[islot].refcnt; 
-      
-      /* Copy last part of slot to newslot */
-      for (uint8_t i = 0; i<_pool[islot].length - pos; i++)
-          _pool[newslot].buf[i] = _pool[islot].buf[pos+i];   
-
-      _pool[newslot].length = _pool[islot].length - pos;
-      _pool[islot].length = pos; 
-      return newslot;
+    fbuf_release(b);
+    *b = result;
+    b->wslot = NILPTR;
+    return true;
 }
 
 
@@ -438,6 +421,8 @@ void fbuf_putstr(FBUF* b, const char *data)
  
 char fbuf_getChar(FBUF* b)
 {
+    if (b->rslot == NILPTR || _pool[b->rslot].length == 0)
+        return 0;
     char x = _pool[b->rslot].buf[b->rpos]; 
     if (b->rpos == _pool[b->rslot].length-1)
     {
@@ -458,10 +443,11 @@ void fbuf_cleanFront(FBUF* b)
 {
     while (b->head != b->rslot) {
         fbindex_t hd = b->head;
-        b->head = _pool[b->head].next;
+        uint8_t length = _pool[hd].length;
+        b->head = _pool[hd].next;
         _fbuf_releaseslot(hd);
         b->rpos = 0;
-        b->length -= FBUF_SLOTSIZE;
+        b->length -= length;
     }
 }
 
@@ -500,7 +486,7 @@ uint16_t fbuf_read (FBUF* b, uint16_t size, char *buf)
        if (n > _pool[bb].length) 
            n = _pool[bb].length;
             
-       strncpy(buf+r, _pool[bb].buf, n);
+       memcpy(buf+r, _pool[bb].buf, n);
        r += n; 
        bb = _pool[bb].next;
        if (r >= size ) 
@@ -519,23 +505,20 @@ uint16_t fbuf_read (FBUF* b, uint16_t size, char *buf)
 
 void fbuf_removeLast(FBUF* x)
 {
+  if (x->length == 0 || x->wslot == NILPTR) return;
   register fbindex_t xlast = x->head;
   register fbindex_t prev = xlast;
   
   while (_pool[xlast].next != NILPTR) {
+    prev = xlast;
     xlast = _pool[xlast].next;
-    if (_pool[xlast].next != NILPTR)
-      prev = xlast;
   }
   
   _pool[xlast].length--;
   if (_pool[xlast].length == 0 && prev != xlast) {
-    _pool[xlast].refcnt--;
-    if (_pool[xlast].refcnt == 0)
-      _free_slots++;
+    _fbuf_releaseslot(xlast);
     _pool[prev].next = NILPTR;
+    x->wslot = prev;
   }
   x->length--;
 }
-
-

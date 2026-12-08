@@ -890,6 +890,7 @@ void encrypt_packet(FBUF *f) {
     addr_t digis[7];
     uint8_t ctrl, pid;
     uint8_t ndigis = ax25_decode_header(f, &from, &to, digis, &ctrl, &pid);
+    if (ndigis > 7) return;
     uint8_t hdrlen = AX25_HDR_LEN(ndigis);
     
     /* Read and encrypt packet content (excluding header) */
@@ -918,4 +919,3 @@ void encrypt_packet(FBUF *f) {
     fbuf_write(f, "{{:", 3);
     fbuf_write(f, res, rlen);
 }
-

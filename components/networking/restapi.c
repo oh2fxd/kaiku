@@ -222,7 +222,7 @@ esp_err_t rest_JSON_send(httpd_req_t *req, cJSON *root) {
 
 const char* rest_JSON_str(cJSON *root, const char *id)
 {
-    cJSON *item = cJSON_GetObjectItem(root, id);
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(root, id);
     const char *value;
     if (item == NULL || cJSON_IsNull(item))
         return "";
@@ -470,6 +470,7 @@ int rest_post(char* uri, char* service, char* data, int dlen, char* key)
         .url = uri,
         .method = HTTP_METHOD_POST, 
         .user_agent = "ArcticTracker",
+        .timeout_ms = 20000,
         .cert_pem = NULL,
         .crt_bundle_attach = esp_crt_bundle_attach
     };
@@ -493,7 +494,7 @@ int rest_post(char* uri, char* service, char* data, int dlen, char* key)
         ESP_LOGW(TAG, "HTTP post failed. Status = %d", status);
         
     esp_http_client_cleanup(client);
-    return status;
+    return err == ESP_OK ? status : -1;
 }
 
 
@@ -504,11 +505,14 @@ int rest_post(char* uri, char* service, char* data, int dlen, char* key)
  * Errors are logged.
  */
 int rest_post_r(const char *url, const char* service, const char *data, size_t dlen, char* key, char *rdata, size_t max_buf_len) {
-
+    if (rdata == NULL || max_buf_len == 0 || dlen > INT_MAX)
+        return -1;
+    rdata[0] = '\0';
     esp_http_client_config_t config = {
         .url = url,
         .method = HTTP_METHOD_POST, 
         .user_agent = "ArcticTracker",
+        .timeout_ms = 20000,
         .cert_pem = NULL,
         .crt_bundle_attach = esp_crt_bundle_attach
     };
@@ -531,12 +535,16 @@ int rest_post_r(const char *url, const char* service, const char *data, size_t d
     }
 
     /* Send the POST payload to server */
-    int bytes_written = esp_http_client_write(client, data, dlen);
-    if (bytes_written < 0) {
-        ESP_LOGE(TAG, "Error in writing POST-data");
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        return -1;
+    size_t sent = 0;
+    while (sent < dlen) {
+        int n = esp_http_client_write(client, data + sent, dlen - sent);
+        if (n <= 0) {
+            ESP_LOGE(TAG, "Error in writing POST-data");
+            esp_http_client_close(client);
+            esp_http_client_cleanup(client);
+            return -1;
+        }
+        sent += n;
     }
 
     /* Get headers from server response */
@@ -568,12 +576,15 @@ int rest_post_r(const char *url, const char* service, const char *data, size_t d
         total_read += bytes_read;
     }
 
-    if (total_read >= 0) 
+    if (total_read >= 0)
         rdata[total_read] = '\0';
+    if (total_read < 0 || !esp_http_client_is_complete_data_received(client)) {
+        rdata[0] = '\0';
+        status_code = -1;
+    }
 
     /* Cleanup */
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
     return status_code;
 }
-

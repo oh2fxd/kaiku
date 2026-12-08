@@ -25,6 +25,7 @@
 #include "esp_system.h"
 #include "esp_vfs_dev.h"
 #include "wear_levelling.h"
+#include "storage_blank.h"
 #include <string.h>
 #include <dirent.h>
        
@@ -50,8 +51,8 @@ static bool webapp_mounted;
 
 
 esp_vfs_fat_mount_config_t fatconf = {
-        .max_files = 4,
-        .format_if_mount_failed = true,
+        .max_files = 8,
+        .format_if_mount_failed = false,
         .allocation_unit_size = CONFIG_WL_SECTOR_SIZE,
     };
     
@@ -64,7 +65,11 @@ void fatfs_init() {
     strcpy(workingdir, FATFS_PATH);
     
     uint64_t total, free;
-    esp_err_t err = esp_vfs_fat_spiflash_mount_rw_wl(FATFS_PATH, FATFS_LABEL, &fatconf, &whandle);
+    esp_vfs_fat_mount_config_t storage_conf = fatconf;
+    const esp_partition_t *storage = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, FATFS_LABEL);
+    storage_conf.format_if_mount_failed = storage_partition_is_blank(storage);
+    esp_err_t err = esp_vfs_fat_spiflash_mount_rw_wl(FATFS_PATH, FATFS_LABEL, &storage_conf, &whandle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to mount FATFS '%s' (%s)", FATFS_LABEL, esp_err_to_name(err));
     } else {
@@ -76,7 +81,9 @@ void fatfs_init() {
         }
     }
     
-    if (fatfs_mount_webapp() == ESP_OK) {
+    /* A failed recovery must not serve a partially written companion image.
+     * REST and the console can still provide diagnostics/recovery. */
+    if (webapp_recover_pending() == ESP_OK && fatfs_mount_webapp() == ESP_OK) {
         err = esp_vfs_fat_info(FATFS_PATH2, &total, &free);
         if (err == ESP_OK) {
             ESP_LOGI(TAG, "FAT fs: '%s' mounted at '%s', %lld bytes, %lld free", FATFS_LABEL2, FATFS_PATH2, total, free);
@@ -110,6 +117,7 @@ esp_err_t fatfs_unmount_webapp() {
  **************************************************/
 
 esp_err_t fatfs_mount_webapp() {
+    if (webapp_mounted) return ESP_OK;
     esp_err_t err = esp_vfs_fat_spiflash_mount_ro(FATFS_PATH2, FATFS_LABEL2, &fatconf);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to mount FATFS '%s' (%s)", FATFS_LABEL2, esp_err_to_name(err));
@@ -209,5 +217,3 @@ void getPath(char* path, char* fname, bool allowroot) {
     else
         sprintf(path, "%s/%s", workingdir, fname);
 }
-
-

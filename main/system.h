@@ -3,7 +3,10 @@
  * By LA7ECA, ohanssen@acm.org
  */
 
-#include <time.h> 
+#if !defined __DEF_SYSTEM_H__
+#define __DEF_SYSTEM_H__
+
+#include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/semphr.h"
@@ -25,9 +28,6 @@
 
 // FIXME: Use continous ADC drivers for receiving frames
 
-
-#if !defined __DEF_SYSTEM_H__
-#define __DEF_SYSTEM_H__
 
 // #define LOG_LOCAL_LEVEL ESP_LOG_DEBUG
 
@@ -68,6 +68,9 @@ void clock_set_interval(gptimer_handle_t clock, uint32_t period);
 void fatfs_init();
 esp_err_t fatfs_unmount_webapp();
 esp_err_t fatfs_mount_webapp();
+esp_err_t webapp_stage_image(const uint8_t *image, size_t size);
+esp_err_t webapp_recover_pending(void);
+esp_err_t webapp_cancel_pending(void);
 void fatfs_format();
 size_t fatfs_size();
 size_t fatfs_free();

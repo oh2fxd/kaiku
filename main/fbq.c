@@ -23,7 +23,7 @@
 
 struct fbqsw {
     int size;
-    int last;
+    mutex_t lock;
     FBQ *mq[1];
 }; 
 
@@ -43,9 +43,12 @@ struct fbqsw {
 
 FBQSW_t* fbqsw_create(int capacity) {
     
-    FBQSW_t* sw = malloc(sizeof(struct fbqsw) + sizeof(FBQ*) * (capacity-1));
+    configASSERT(capacity > 0 && capacity <= UINT8_MAX);
+    FBQSW_t* sw = calloc(1, sizeof(struct fbqsw) + sizeof(FBQ*) * (capacity-1));
+    configASSERT(sw);
     sw->size = capacity;
-    sw->last = -1;
+    sw->lock = mutex_create();
+    configASSERT(sw->lock);
     return sw;
 }
 
@@ -55,12 +58,16 @@ FBQSW_t* fbqsw_create(int capacity) {
  ****************************************************************************/
 
 int fbqsw_subscribe(FBQSW_t* sw, FBQ * mq) {
-    if (sw->last+1 >= sw->size)
-        return -1;
-    sw->last++;
-    sw->mq[sw->last] = mq;
-    
-    return sw->last;
+    int index = -1;
+    mutex_lock(sw->lock);
+    for (int i = 0; i < sw->size; i++)
+        if (sw->mq[i] == NULL) {
+            sw->mq[i] = mq;
+            index = i;
+            break;
+        }
+    mutex_unlock(sw->lock);
+    return index;
 }
 
 /****************************************************************************
@@ -70,9 +77,9 @@ int fbqsw_subscribe(FBQSW_t* sw, FBQ * mq) {
 void fbqsw_unsubscribe(FBQSW_t* sw, int index) {
     if (index < 0 || index >= sw->size)
         return;
+    mutex_lock(sw->lock);
     sw->mq[index] = NULL;
-    while (sw->last >= 0 && sw->mq[sw->last] == NULL)
-        sw->last--;
+    mutex_unlock(sw->lock);
 }
 
 
@@ -82,13 +89,21 @@ void fbqsw_unsubscribe(FBQSW_t* sw, int index) {
 
 uint8_t fbqsw_publish(FBQSW_t* sw, FBUF buf) {
     uint8_t n = 0;
-    if (sw->last < 0)
-        return 0;
-    for (int i=0; i<=sw->last; i++)
+    mutex_lock(sw->lock);
+    /* Keep the original alive until every consumer owns its reference.
+     * A slow subscriber must not block the decoder or unsubscribe. */
+    for (int i=0; i<sw->size; i++)
         if (sw->mq[i] != NULL) {
-            fbq_put(sw->mq[i], (n==0 ? buf : fbuf_newRef(&buf, SRC_DUPLICATE)));
-            n++;
+            FBUF ref = fbuf_newRef(&buf, SRC_DUPLICATE);
+            if (fbq_try_put(sw->mq[i], ref))
+                n++;
+            else
+                fbuf_release(&ref);
         }
+    mutex_unlock(sw->lock);
+    /* Preserve the caller's ownership when nobody accepted the packet. */
+    if (n > 0)
+        fbuf_release(&buf);
     return n;
 }
 
@@ -104,48 +119,20 @@ uint8_t fbqsw_publish(FBQSW_t* sw, FBUF buf) {
 
 void fbq_init(FBQ* q, const uint16_t sz)
 {
-    q->buf = malloc(sz * sizeof(FBUF));
-    if (q->buf == NULL) {
-        ESP_LOGE("fbuf", "Failed to allocate memory for queue buffer");
-        q->size = 0;
-        q->index = 0;
-        q->cnt = 0;
-        q->length = NULL;
-        q->capacity = NULL;
-        q->lock = NULL;
-        return;
-    }
-    q->size = sz;
-    q->index = 0;
-    q->cnt = 0;
-  
-    q->length = sem_create(0); 
-    q->capacity = sem_create(sz);
-    q->lock = cond_create();
+    q->queue = xQueueCreate(sz, sizeof(FBUF));
+    configASSERT(q->queue);
 }
 
 
 /**************************************************************************** 
- * Clear a queue. Release all items and reset semaphores. 
- * IMPORTANT: Be sure that no thread blocks on the queue when calling this.
- * TODO: Check that this is correct wrt thread behaviour.  
+ * Drain the current backlog without invalidating blocked producers/consumers.
  ****************************************************************************/
-static bool clr = false;
 void fbq_clear(FBQ* q)
 {
-    cond_wait(q->lock);
-    clr=true;
-    uint16_t i;
-    for (i = q->index;  i < q->index + sem_getCount(q->length);  i++)
-        fbuf_release(&q->buf[(uint8_t) (i % q->size)]);
-  
-    sem_delete(q->length); 
-    q->length = sem_create(0);
-    sem_delete(q->capacity); 
-    q->capacity = sem_create(q->size);
-    q->index = 0;
-    q->cnt = 0;
-    clr=false; 
+    FBUF b;
+    UBaseType_t count = uxQueueMessagesWaiting(q->queue);
+    while (count-- && xQueueReceive(q->queue, &b, 0) == pdTRUE)
+        fbuf_release(&b);
 }
 
 
@@ -156,23 +143,13 @@ void fbq_clear(FBQ* q)
 
 static bool put_with_timeout(FBQ *q, FBUF b, TickType_t timeout)
 {
-    if (clr)
-        return false;
-    cond_clear(q->lock);
-    bool queued = xSemaphoreTake(q->capacity, timeout) == pdTRUE;
-    if (queued) {
-        q->cnt++;
-        uint8_t i = (q->index + q->cnt) % q->size;
-        q->buf[i] = b;
-        sem_up(q->length);
-    }
-    cond_set(q->lock);
-    return queued;
+    return xQueueSend(q->queue, &b, timeout) == pdTRUE;
 }
 
 void fbq_put(FBQ *q, FBUF b)
 {
-    put_with_timeout(q, b, portMAX_DELAY);
+    if (!put_with_timeout(q, b, portMAX_DELAY))
+        fbuf_release(&b);
 }
 
 bool fbq_try_put(FBQ *q, FBUF b)
@@ -188,19 +165,10 @@ bool fbq_try_put(FBQ *q, FBUF b)
 
 FBUF fbq_get(FBQ* q)
 {
-    FBUF x; 
-    if (clr) {
-        fbuf_new(&x, SRC_UNKNOWN);
-        return x;
-    }
-    cond_clear(q->lock);
-    if (sem_down(q->length) == pdTRUE) {  
-        q->index = (q->index + 1) % q->size;
-        x = q->buf[q->index];
-        q->cnt--;
-        sem_up(q->capacity);
-    }
-    cond_set(q->lock);
+    FBUF x;
+    BaseType_t received = xQueueReceive(q->queue, &x, portMAX_DELAY);
+    configASSERT(received == pdTRUE);
+    if (received != pdTRUE) fbuf_new(&x, SRC_UNKNOWN);
     return x;
 }
 
@@ -217,8 +185,6 @@ void fbq_signal(FBQ* q, uint8_t tag)
    fbuf_new(&b, tag);
    fbq_put(q, b);
 }
-
-
 
 
 

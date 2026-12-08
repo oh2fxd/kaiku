@@ -13,6 +13,7 @@
 #include "config.h"
 #include "ax25.h"
 #include "tracker.h"
+#include "kaiku_ble_kiss.h"
 #include "ui.h"
 #include "gui.h"
 #include "pmu.h"
@@ -135,7 +136,7 @@ static void hdlc_txencoder (void* arg)
       * This is a blocking call.
       */  
      buffer = fbq_get(&encoder_queue); 
-     if (tracker_discard_stale_frame(&buffer))
+     if (tracker_discard_stale_frame(&buffer) || kaiku_ble_discard_stale_frame(&buffer))
          continue;
      ESP_LOGI(TAG, "Got frame..");
 
@@ -152,7 +153,7 @@ static void hdlc_txencoder (void* arg)
         else 
            break;
       } 
-      if (tracker_discard_stale_frame(&buffer)) {
+       if (tracker_discard_stale_frame(&buffer) || kaiku_ble_discard_stale_frame(&buffer)) {
           hdlc_idle = true;
           SIGNAL_IDLE;
           continue;
@@ -222,6 +223,11 @@ static void hdlc_encode_frames()
 
     for (i=0;i<maxfr;i++) 
     { 
+        /* The splash, preamble and inter-frame work can block long enough for
+         * a peer to disconnect. Recheck at the payload handoff, not just when
+         * taking the frame out of the queue. */
+        if (tracker_discard_stale_frame(&buffer) || kaiku_ble_discard_stale_frame(&buffer))
+            break;
         fbuf_reset(&buffer);
         crc = 0xffff;
 
@@ -241,7 +247,7 @@ static void hdlc_encode_frames()
         if (!fbq_eof(&encoder_queue) && (i + 1) < maxfr) {
             hdlc_encode_byte(HDLC_FLAG, true);
             buffer = fbq_get(&encoder_queue);
-            if (tracker_discard_stale_frame(&buffer))
+            if (tracker_discard_stale_frame(&buffer) || kaiku_ble_discard_stale_frame(&buffer))
                 break;
             ESP_LOGI(TAG, "Add frame to transmission..");
         }

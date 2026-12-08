@@ -173,6 +173,7 @@ static void check_frame(FBUF *f)
    uint8_t i, j; 
    int8_t  sar_pos = -1;
    uint8_t ndigis =  ax25_decode_header(f, &from, &to, digis, &ctrl, &pid);
+   if (ndigis > 7) return;
 
    /* Drop packet if duplicate */   
    if (hlist_duplicate(&from, &to, f, ndigis)) { 
@@ -254,7 +255,10 @@ static void check_frame(FBUF *f)
    /* Replace header in original packet with new header. 
     * Do this non-destructively: Just add rest of existing packet to new header 
     */
-   fbuf_connect(&newHdr, f, AX25_HDR_LEN(ndigis) );
+   if (!fbuf_connect(&newHdr, f, AX25_HDR_LEN(ndigis))) {
+       fbuf_release(&newHdr);
+       return;
+   }
 
    /* Send packet */
     send_packet(&newHdr);
@@ -291,5 +295,3 @@ static void send_packet(FBUF *hdr) {
     fbq_put(outframes, *hdr);  
     sleepMs(200);
 }
-
-

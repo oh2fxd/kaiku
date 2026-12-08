@@ -79,10 +79,13 @@ void logmon_init();
 
 
 /* TCP client */
+void inet_init(void);
 int  inet_open(char* host, int port);
 void inet_close(void);
 int  inet_read(char* buf, int size);
-void inet_write(char* data, int len);
+/* -2 means an idle read (or a blank line), 0 means EOF. size includes NUL. */
+#define INET_READ_IDLE (-2)
+bool inet_write(char* data, int len);
 bool inet_isConnected(void);
 int  http_post(char* uri, char* ctype, char* data, int dlen);
 

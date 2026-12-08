@@ -16,6 +16,8 @@
  */
 
 #include <stdio.h>
+#include <stdatomic.h>
+#include <inttypes.h>
 #include "system.h"
 #include "config.h"
 #include "gps.h"
@@ -31,13 +33,15 @@
 
 static TaskHandle_t tracklogt = NULL; 
 static TaskHandle_t trackpostt = NULL; 
-static bool tracklog_running = false; 
-static bool trackpost_running = false;
+typedef enum { WORKER_STOPPED, WORKER_WAITING, WORKER_RUNNING } worker_state_t;
+static atomic_bool log_enabled, post_enabled;
+static atomic_int log_state = WORKER_STOPPED, post_state = WORKER_STOPPED;
+static mutex_t post_lock;
 static char statusmsg[32];
 static int  posted=0;
 
 static void tracklog(void* arg);
-static void post_loop(); 
+static void post_loop(void *arg);
 static void remove_old();
 
 
@@ -48,8 +52,16 @@ static void remove_old();
 
 void tracklog_init()
 {
-    if (GET_BOOL_PARAM("TRKLOG.on", DFL_TRKLOG_ON))
-        tracklog_on();
+    post_lock = mutex_create();
+    configASSERT(post_lock);
+    log_enabled = GET_BOOL_PARAM("TRKLOG.on", DFL_TRKLOG_ON);
+    post_enabled = GET_BOOL_PARAM("TRKLOG.POST.on", DFL_TRKLOG_POST_ON);
+    BaseType_t created = xTaskCreatePinnedToCore(tracklog, "Track logger", STACK_TRACKLOG,
+        NULL, NORMALPRIO, &tracklogt, CORE_TRACKLOG);
+    configASSERT(created == pdPASS);
+    created = xTaskCreatePinnedToCore(post_loop, "Trklog POSTer", STACK_TRACKLOGPOST,
+        NULL, NORMALPRIO, &trackpostt, CORE_TRACKLOGPOST);
+    configASSERT(created == pdPASS);
 }
 
 
@@ -59,14 +71,14 @@ void tracklog_init()
  ********************************************************/
 
 void tracklog_on() {
-    if (tracklog_running)
-        return;
-    xTaskCreatePinnedToCore(&tracklog, "Track logger", 
-        STACK_TRACKLOG, NULL, NORMALPRIO, &tracklogt, CORE_TRACKLOG);
+    log_enabled = true;
+    if (tracklogt) xTaskNotifyGive(tracklogt);
 }
 
 
 void tracklog_off() {
+    log_enabled = false;
+    if (tracklogt) xTaskNotifyGive(tracklogt);
 }
 
 
@@ -91,17 +103,16 @@ int tracklog_nPosted() {
 
 void tracklog_post_start() 
 {  
-    if (trackpost_running)
-        return;
-    if (GET_BOOL_PARAM("TRKLOG.POST.on", DFL_TRKLOG_POST_ON) && !trackpost_running && wifi_isConnected())        
-        xTaskCreatePinnedToCore(&post_loop, "Trklog POSTer",
-            STACK_TRACKLOGPOST, NULL, NORMALPRIO, &trackpostt, CORE_TRACKLOGPOST);
+    post_enabled = GET_BOOL_PARAM("TRKLOG.POST.on", DFL_TRKLOG_POST_ON);
+    if (trackpostt) xTaskNotifyGive(trackpostt);
 }
 
 
  
 void tracklog_post_stop() 
 {
+    post_enabled = false;
+    if (trackpostt) xTaskNotifyGive(trackpostt);
 }
 
 
@@ -113,22 +124,22 @@ void tracklog_post_stop()
  ********************************************************/
 
 static void tracklog(void* arg) {
-    sleepMs(10000);    
-    ESP_LOGI(TAG, "Starting tracklog task");
-    tracklog_running = true;
-    gps_on();  
-    while (GET_BOOL_PARAM("TRKLOG.on", DFL_TRKLOG_ON)) {
-        uint8_t interv = get_byte_param("TRKLOG.INT", DFL_TRKLOG_INT); 
-        if (interv==0) interv=10;
-        sleepMs(interv * 1000);
-        if (gps_is_fixed())
-            trackstore_put(&gps_current_pos);
-        remove_old(); 
+    (void)arg;
+    for (;;) {
+        log_state = WORKER_STOPPED;
+        while (!log_enabled) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        log_state = WORKER_RUNNING;
+        gps_on();
+        while (log_enabled) {
+            uint8_t interv = get_byte_param("TRKLOG.INT", DFL_TRKLOG_INT);
+            if (interv == 0) interv = 10;
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(interv * 1000));
+            if (!log_enabled) break;
+            if (gps_is_fixed()) trackstore_put(&gps_current_pos);
+            remove_old();
+        }
+        gps_off();
     }
-    gps_off(); 
-    ESP_LOGI(TAG, "Stopping tracklog task");
-    tracklog_running = false; 
-    vTaskDelete(NULL);
 }
 
 
@@ -162,24 +173,25 @@ static void remove_old() {
  ********************************************************/
 
 int tracklog_post() {
+    if (!post_lock) return 0;
+    mutex_lock(post_lock);
     char call[10];
     const int bufsize = JS_CHUNK_SIZE * JS_RECORD_SIZE + JS_HEAD + 50;
     char* buf = malloc(bufsize);
     char url[64]; 
     int len = 0, i=0;
-    posentry_t pd; 
+    posentry_t *entries = malloc(sizeof(*entries) * JS_CHUNK_SIZE);
+    trackstore_batch_t batch;
 
     /* Check malloc result */
-    if (buf == NULL) {
+    if (buf == NULL || entries == NULL) {
         ESP_LOGE(TAG, "Failed to allocate memory for tracklog buffer");
-        return 0;
+        goto failed;
     }
 
     /* If empty, just return */
-    if (trackstore_getEnt(&pd) == NULL) {
-        free(buf);
-        return 0;
-    }
+    size_t count = trackstore_peek_batch(entries, JS_CHUNK_SIZE, &batch);
+    if (count == 0) goto failed;
     
     /* Get settings */
     get_str_param("MYCALL", call, 10, DFL_MYCALL);
@@ -192,54 +204,49 @@ int tracklog_post() {
     int n = snprintf(buf+len, bufsize-len, "{\"call\":\"%s\", \"pos\":[\n", call);
     if (n < 0 || n >= bufsize-len) {
         ESP_LOGE(TAG, "Buffer overflow in tracklog_post header");
-        free(buf);
-        return 0;
+        goto failed;
     }
     len += n;
-    for (;;) {
-        n = snprintf(buf+len, bufsize-len, "{\"time\":%lu, \"lat\":%lu, \"lng\":%lu}", pd.time, pd.lat, pd.lng);
+    for (i = 0; i < count; i++) {
+        posentry_t pd = entries[i];
+        n = snprintf(buf+len, bufsize-len,
+                     "%s{\"time\":%" PRIu32 ", \"lat\":%" PRIu32 ", \"lng\":%" PRIu32 "}",
+                     i ? ",\n" : "", pd.time, pd.lat, pd.lng);
         if (n < 0 || n >= bufsize-len) {
             ESP_LOGE(TAG, "Buffer overflow in tracklog_post record");
-            break;
-        }
-        len += n;
-        if (++i >= JS_CHUNK_SIZE)
-            break;
-        if (trackstore_getEnt(&pd) == NULL)
-            break;
-        n = snprintf(buf+len, bufsize-len, ",\n");
-        if (n < 0 || n >= bufsize-len) {
-            ESP_LOGE(TAG, "Buffer overflow in tracklog_post separator");
-            break;
+            goto failed;
         }
         len += n;
     }
     n = snprintf(buf+len, bufsize-len, "]}");
     if (n >= 0 && n < bufsize-len) {
         len += n;
-    }
+    } else goto failed;
     
     
     
     /* Post it */
-    for (int j=0; j<3; j++) {
+    {
         int status = rest_post(url, "arctic", buf, len, "TRKLOG.KEY");
-    
-        if (status == 200) {
+        if (status == 200 && trackstore_ack_batch(&batch)) {
             ESP_LOGI(TAG, "Posted track-log (%d bytes/%d entries) to %s", len, i, url);
             sprintf(statusmsg, "Posted %d reports OK", i);
             posted += i;
-            break;
+            free(entries);
+            free(buf);
+            mutex_unlock(post_lock);
+            return i;
         }
         else {
             ESP_LOGW(TAG, "Post of track-log failed. Status=%d", status);
             sprintf(statusmsg, "Post failed. code=%d", status);
-            /* Wait one minute */
-            sleepMs(1000 * 60);
         }
     }
+failed:
+    free(entries);
     free(buf);
-    return i;
+    mutex_unlock(post_lock);
+    return 0;
 }
 
 
@@ -249,26 +256,21 @@ int tracklog_post() {
  * Thread that posts tracklog items
  *********************************************************/
 
-static void post_loop() 
+static void post_loop(void *arg)
 {       
-    sleepMs(5000);    
-    ESP_LOGI(TAG, "Starting trklog POST task");
-    sprintf(statusmsg, "POST task running");
-    trackpost_running = true;
-    while (wifi_isConnected() && GET_BOOL_PARAM("TRKLOG.POST.on", DFL_TRKLOG_POST_ON)) {
+    (void)arg;
+    for (;;) {
+        post_state = WORKER_STOPPED;
+        while (!post_enabled) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        post_state = WORKER_WAITING;
+        if (!wifi_isConnected()) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+            continue;
+        }
+        post_state = WORKER_RUNNING;
         int n = tracklog_post();
-        if (n == 0)
-            sleepMs(1000 * 240);
-        else if (n < 24) 
-            sleepMs(1000 * 90);
-        else
-            sleepMs(1000 * 20);
+        post_state = WORKER_WAITING;
+        if (post_enabled)
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000 * (n == 0 ? 240 : n < 24 ? 90 : 20)));
     }
-    trackpost_running = false;
-    ESP_LOGI(TAG, "Stopping trklog POST task");   
-    sprintf(statusmsg, "POST task stopped");   
-    vTaskDelete(NULL);
 }
-
-
-

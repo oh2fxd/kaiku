@@ -4,7 +4,7 @@
 
 
 #define JSON_GETITEM(root, id, type, dfl) \
-   (cJSON_GetObjectItem((root), (id)) == NULL ? (dfl) : cJSON_GetObjectItem((root), (id))->value##type)
+   (cJSON_GetObjectItemCaseSensitive((root), (id)) == NULL ? (dfl) : cJSON_GetObjectItemCaseSensitive((root), (id))->value##type)
 
 #define REGISTER_GET(uri,    handler) rest_register((uri), HTTP_GET, (handler))
 #define REGISTER_PUT(uri,    handler) rest_register((uri), HTTP_PUT, (handler))

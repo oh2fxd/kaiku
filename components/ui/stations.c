@@ -20,6 +20,8 @@
 #include <strings.h>
 #include <stdlib.h>
 #include <math.h>
+#include <unistd.h>
+#include <errno.h>
 #include "system.h"
 #include "defines.h"
 #include "gui.h"
@@ -31,6 +33,7 @@
 
 #define STATIONS_FILE   FATFS_PATH "/stations.csv"
 #define STATIONS_TMP    FATFS_PATH "/stations.tmp"
+#define STATIONS_BAK    FATFS_PATH "/stations.bak"
 #define FLUSH_MS        30000       /* persist at most this often */
 
 static station_rec_t list[STATIONS_MAX];
@@ -45,6 +48,14 @@ static mutex_t lock = NULL;
 static void load(void)
 {
     FILE* f = fopen(STATIONS_FILE, "r");
+    /* A reset between the two FAT renames leaves the previous generation
+     * in .bak. A .tmp file is never authoritative. */
+    if (!f && errno == ENOENT) {
+        if (rename(STATIONS_BAK, STATIONS_FILE) == 0)
+            f = fopen(STATIONS_FILE, "r");
+        else
+            f = fopen(STATIONS_BAK, "r");
+    }
     if (!f) {
         ESP_LOGI(TAG, "No station list yet");
         return;
@@ -83,27 +94,45 @@ static void load(void)
 
 /* Write the list to a temporary file and swap it in, so a power loss
  * cannot leave a half-written list behind. */
-static void save(void)
+static bool save(void)
 {
+    /* Finish recovery before touching either generation. */
+    if (access(STATIONS_FILE, F_OK) != 0 && access(STATIONS_BAK, F_OK) == 0 &&
+        rename(STATIONS_BAK, STATIONS_FILE) != 0) {
+        ESP_LOGW(TAG, "Cannot recover %s", STATIONS_BAK);
+        return false;
+    }
     FILE* f = fopen(STATIONS_TMP, "w");
     if (!f) {
         ESP_LOGW(TAG, "Cannot open %s for writing", STATIONS_TMP);
-        return;
+        return false;
     }
 
-    for (int i = 0; i < count; i++) {
+    bool ok = true;
+    for (int i = 0; i < count && ok; i++) {
         station_rec_t* r = &list[i];
-        fprintf(f, "%s;%lld;%d;%u;%d;%.6f;%.6f\n",
+        ok = fprintf(f, "%s;%lld;%d;%u;%d;%.6f;%.6f\n",
                 r->call, (long long) r->t, r->rssi, (unsigned) r->count,
-                r->has_pos ? 1 : 0, r->lat, r->lon);
+                r->has_pos ? 1 : 0, r->lat, r->lon) > 0;
     }
-    fclose(f);
-
-    remove(STATIONS_FILE);
-    if (rename(STATIONS_TMP, STATIONS_FILE) != 0)
+    if (fflush(f) != 0 || fsync(fileno(f)) != 0) ok = false;
+    if (fclose(f) != 0) ok = false;
+    if (!ok) {
+        ESP_LOGW(TAG, "Cannot persist %s; retaining previous generation", STATIONS_TMP);
+        return false;
+    }
+    if (access(STATIONS_FILE, F_OK) == 0) {
+        if (remove(STATIONS_BAK) != 0 && errno != ENOENT) return false;
+        if (rename(STATIONS_FILE, STATIONS_BAK) != 0) return false;
+    }
+    if (rename(STATIONS_TMP, STATIONS_FILE) != 0) {
         ESP_LOGW(TAG, "Cannot replace %s", STATIONS_FILE);
-    else
-        ESP_LOGD(TAG, "Saved %d stations", count);
+        if (rename(STATIONS_BAK, STATIONS_FILE) != 0)
+            ESP_LOGW(TAG, "Previous station list remains in %s", STATIONS_BAK);
+        return false;
+    }
+    ESP_LOGD(TAG, "Saved %d stations", count);
+    return true;
 }
 
 
@@ -114,8 +143,7 @@ static void flush_task(void* arg)
         sleepMs(FLUSH_MS);
         mutex_lock(lock);
         if (dirty) {
-            save();
-            dirty = false;
+            if (save()) dirty = false;
         }
         mutex_unlock(lock);
     }

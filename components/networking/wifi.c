@@ -187,6 +187,7 @@ static void wifi_event_handler(void* arg, esp_event_base_t ebase,
 
 void wifi_init(void)
 {
+    inet_init();
     if (initialized)
         return;
     

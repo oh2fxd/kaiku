@@ -30,13 +30,13 @@ static mutex_t mutex;
 static ts_meta_t meta;
 static posentry_t prev;
 static FILE *lastfile=NULL, *firstfile=NULL;
+static uint32_t head_generation;
 
 static bool check_rblock();
 static FILE* open_block(blkno_t blk, char* perm);
 static void delete_block(blkno_t blk);
-static void write_entry(posentry_t* entr, FILE* f);
+static bool write_entry(posentry_t* entr, FILE* f);
 static bool read_entry(posentry_t* entr, FILE* f, uint16_t pos);
-static void reset_empty();
 
 #define TAG "trackstore"
 
@@ -61,8 +61,8 @@ void trackstore_start() {
              meta.first, meta.last, meta.firstblk, meta.lastblk, meta.nblocks);
     
     /* Create directory if necessary */
-    if (mkdir("/files/trklog", 0755))
-        ESP_LOGI(TAG, "Created trklog file directory");
+    if (mkdir(FATFS_PATH "/trklog", 0755) != 0 && errno != EEXIST)
+        ESP_LOGW(TAG, "Cannot create track directory: %s", strerror(errno));
     
     /* Open file(s) */
     firstfile = open_block(meta.firstblk, "a+");
@@ -94,6 +94,10 @@ void trackstore_start() {
 
 void trackstore_reset() {
     mutex_lock(mutex); 
+    head_generation++;
+    if (lastfile && lastfile != firstfile) fclose(lastfile);
+    if (firstfile) fclose(firstfile);
+    firstfile = lastfile = NULL;
     /* Remove all files */
     uint16_t i = meta.firstblk;
     while (i != meta.lastblk) {
@@ -122,14 +126,10 @@ void trackstore_reset() {
 
 void trackstore_stop() {
     mutex_lock(mutex); 
-    if (lastfile != NULL) {
-        fclose(lastfile);
-        lastfile = NULL;
-    }
-    if (meta.firstblk != meta.lastblk && firstfile != NULL) {
-        fclose(firstfile);
-        firstfile = NULL;
-    }
+    if (lastfile && lastfile != firstfile) fclose(lastfile);
+    if (firstfile) fclose(firstfile);
+    firstfile = lastfile = NULL;
+    head_generation++;
     mutex_unlock(mutex); 
 }
 
@@ -140,7 +140,10 @@ void trackstore_stop() {
  ******************************************************/
 
 int trackstore_nEntries() {
-    return (meta.nblocks-1) * BLOCK_SIZE + meta.last - meta.first;
+    mutex_lock(mutex);
+    int n = (meta.nblocks-1) * BLOCK_SIZE + meta.last - meta.first;
+    mutex_unlock(mutex);
+    return n;
 }
 
 
@@ -163,44 +166,42 @@ void trackstore_put(posdata_t *x) {
     entry.lng = x->longitude * POS_RESOLUTION;
     entry.altitude = x->altitude;
     
+    mutex_lock(mutex);
     /* Drop it if no change in position within the last 60 seconds */
     if (entry.lat == prev.lat && entry.lng == prev.lng && 
         entry.time < prev.time+60)
-            return; 
-    prev = entry;
+        { mutex_unlock(mutex); return; }
+    if (!lastfile || !firstfile) { mutex_unlock(mutex); return; }
     
     ESP_LOGD(TAG, "put - first=%d, last=%d, firstblk=%d, lastblk=%d, nblocks=%d ",
              meta.first, meta.last, meta.firstblk, meta.lastblk, meta.nblocks );
      
-    mutex_lock(mutex); 
-     
-    /* If empty */
-    if (meta.firstblk == meta.lastblk &&
-        meta.first == meta.last ) 
-          reset_empty(); 
- 
     /* if block is full, add a new one */
     if (meta.last >= BLOCK_SIZE) {
         ESP_LOGD(TAG, "put - switch block");
-        if (meta.firstblk != meta.lastblk)
-            fclose(lastfile);
-        meta.lastblk = (meta.lastblk + 1) % MAX_UINT16;
-        meta.nblocks++;
-        lastfile = open_block(meta.lastblk, "a+");
-        if (lastfile == NULL) {
+        blkno_t next = (meta.lastblk + 1) % MAX_UINT16;
+        FILE *file = open_block(next, "a+");
+        if (file == NULL) {
             ESP_LOGE(TAG, "Failed to open new block file");
-            meta.lastblk = (meta.lastblk - 1 + MAX_UINT16) % MAX_UINT16;
-            meta.nblocks--;
             mutex_unlock(mutex);
             return;
         }
+        if (lastfile != firstfile) fclose(lastfile);
+        lastfile = file;
+        meta.lastblk = next;
+        meta.nblocks++;
         meta.last = 0;
     } 
     
     /* Append the entry to the file */
+    if (!write_entry(&entry, lastfile)) {
+        mutex_unlock(mutex);
+        return;
+    }
     meta.last++;
-    write_entry(&entry, lastfile);
-    set_bin_param("tracks.META", &meta, sizeof(ts_meta_t));    
+    prev = entry;
+    set_bin_param("tracks.META", &meta, sizeof(ts_meta_t));
+    commit_param();
     
     if (meta.nblocks >= MAX_BLOCKS && meta.last >= 1) {
         ESP_LOGW(TAG, "put - store is full, removing oldest");
@@ -225,15 +226,18 @@ posentry_t* trackstore_getEnt(posentry_t* pbuf) {
     /* If empty */
     if (meta.firstblk == meta.lastblk &&
         meta.first == meta.last ) 
-        {  reset_empty(); 
-           mutex_unlock(mutex); return NULL; }
+        { mutex_unlock(mutex); return NULL; }
     
-    if (!check_rblock()) 
+    if (!firstfile || !check_rblock())
         { mutex_unlock(mutex); return NULL; }
         
     bool readok = read_entry(pbuf, firstfile, meta.first);
-    meta.first++;
-    set_bin_param("tracks.META", &meta, sizeof(ts_meta_t));
+    if (readok) {
+        meta.first++;
+        head_generation++;
+        set_bin_param("tracks.META", &meta, sizeof(ts_meta_t));
+        commit_param();
+    }
     mutex_unlock(mutex); 
     return (readok? pbuf : NULL);
 }
@@ -271,7 +275,7 @@ posentry_t* trackstore_peek(posentry_t* pbuf) {
     mutex_lock(mutex);
     
     /* If empty */
-    if ((meta.firstblk == meta.lastblk &&
+    if (!firstfile || (meta.firstblk == meta.lastblk &&
          meta.first == meta.last ) || (!check_rblock())) 
         { mutex_unlock(mutex); return NULL; }
 
@@ -281,6 +285,46 @@ posentry_t* trackstore_peek(posentry_t* pbuf) {
     return pbuf;
 }
 
+/* Snapshot at most one block. Appends may continue while HTTP is in flight.
+ * A concurrent TTL/overflow/manual removal invalidates the acknowledgement,
+ * so a stale upload can never consume newer records. Delivery is at-least-once. */
+size_t trackstore_peek_batch(posentry_t *entries, size_t capacity, trackstore_batch_t *batch)
+{
+    mutex_lock(mutex);
+    size_t n = 0;
+    if (firstfile && !(meta.firstblk == meta.lastblk && meta.first == meta.last) &&
+        check_rblock()) {
+        uint16_t end = meta.firstblk == meta.lastblk ? meta.last : BLOCK_SIZE;
+        while (n < capacity && meta.first + n < end &&
+               read_entry(&entries[n], firstfile, meta.first + n))
+            n++;
+    }
+    *batch = (trackstore_batch_t){head_generation, meta.firstblk, meta.first, n};
+    mutex_unlock(mutex);
+    return n;
+}
+
+bool trackstore_ack_batch(const trackstore_batch_t *batch)
+{
+    mutex_lock(mutex);
+    uint16_t end = meta.firstblk == meta.lastblk ? meta.last : BLOCK_SIZE;
+    bool ok = batch->count > 0 && batch->generation == head_generation &&
+        batch->block == meta.firstblk && batch->first == meta.first &&
+        meta.first + batch->count <= end;
+    if (ok) {
+        ts_meta_t next = meta;
+        next.first += batch->count;
+        ok = set_bin_param("tracks.META", &next, sizeof(next)) == ESP_OK &&
+            commit_param() == ESP_OK;
+        if (ok) {
+            meta = next;
+            head_generation++;
+        }
+    }
+    mutex_unlock(mutex);
+    return ok;
+}
+
 
 
 /******************************************************
@@ -288,30 +332,33 @@ posentry_t* trackstore_peek(posentry_t* pbuf) {
  * to next block. Return false if empty.  
  ******************************************************/
 
-static bool check_rblock() { 
+static bool check_rblock() {
     if (meta.first >= BLOCK_SIZE) {
         if (meta.firstblk == meta.lastblk)
-            { reset_empty(); return false; }
+            return false;
         
         /* Move to a newer block */
         ESP_LOGD(TAG, "read - switch block");
-        fclose(firstfile);
-        delete_block(meta.firstblk);
-        meta.nblocks--;
-        meta.firstblk = (meta.firstblk + 1) % MAX_UINT16;
-        meta.first = 0;
-        
-        /* Open file or get already open file */
-        if (meta.firstblk == meta.lastblk && lastfile!=NULL)
-            firstfile=lastfile;
-        else {
-            firstfile = open_block(meta.firstblk, "a+");
-            if (firstfile == NULL) {
-                ESP_LOGE(TAG, "Failed to open next block file");
-                return false;
-            }
+        ts_meta_t next = meta;
+        next.nblocks--;
+        next.firstblk = (meta.firstblk + 1) % MAX_UINT16;
+        next.first = 0;
+        FILE *file = next.firstblk == meta.lastblk ? lastfile : open_block(next.firstblk, "r+b");
+        if (!file) return false;
+        /* Commit the new head before deleting its predecessor. Otherwise a
+         * reset could restore metadata pointing at a deleted block. */
+        if (set_bin_param("tracks.META", &next, sizeof(next)) != ESP_OK ||
+            commit_param() != ESP_OK) {
+            if (file != lastfile) fclose(file);
+            ESP_LOGE(TAG, "Cannot persist track block transition");
+            return false;
         }
-        set_bin_param("tracks.META", &meta, sizeof(ts_meta_t));
+        blkno_t old = meta.firstblk;
+        fclose(firstfile);
+        firstfile = file;
+        meta = next;
+        head_generation++;
+        delete_block(old);
     }
     return true; 
 }
@@ -322,23 +369,6 @@ static bool check_rblock() {
  * whole thing..
  ******************************************************/
 
-static void reset_empty() {
-    if (meta.first > 0 || meta.last > 0) {
-        ESP_LOGI(TAG, "Empty store - resetting");
-        fclose(firstfile); 
-        delete_block(meta.firstblk); 
-        meta.first = meta.last = 0;
-        meta.firstblk = meta.lastblk = 0;
-        meta.nblocks = 1;
-        firstfile = lastfile = open_block(meta.firstblk, "a+");
-        if (firstfile == NULL) {
-            ESP_LOGE(TAG, "Failed to open block file in reset_empty");
-        }
-        set_bin_param("tracks.META", &meta, sizeof(ts_meta_t));
-    }
-}
-
-
 
 /******************************************************
  * Open file
@@ -346,8 +376,10 @@ static void reset_empty() {
 
 static FILE* open_block(blkno_t blk, char* perm) {
     char fname[64];
-    sprintf(fname, "/files/trklog/tracks_blk%u.bin", blk);
-    FILE* f = fopen(fname, perm);
+    sprintf(fname, FATFS_PATH "/trklog/tracks_blk%u.bin", blk);
+    FILE* f = fopen(fname, strcmp(perm, "a+") == 0 ? "r+b" : perm);
+    if (f == NULL && errno == ENOENT && strcmp(perm, "a+") == 0)
+        f = fopen(fname, "w+b");
     if (f==NULL)
         ESP_LOGW(TAG, "Couldn't open file %s: %s", fname, strerror(errno));
     return f;
@@ -361,7 +393,7 @@ static FILE* open_block(blkno_t blk, char* perm) {
 
 static void delete_block(blkno_t blk) {
     char fname[64];
-    sprintf(fname, "/files/trklog/tracks_blk%u.bin", blk);
+    sprintf(fname, FATFS_PATH "/trklog/tracks_blk%u.bin", blk);
     ESP_LOGI(TAG, "Deleting file: %s", fname);
     unlink(fname);
 }
@@ -372,12 +404,15 @@ static void delete_block(blkno_t blk) {
  * Write new entry to the end of a file
  ******************************************************/
 
-static void write_entry(posentry_t* entr, FILE* f) {
+static bool write_entry(posentry_t* entr, FILE* f) {
     if (f==NULL || entr==NULL) {
         ESP_LOGW(TAG, "Cannot write entry to file");
-        return;
+        return false;
     }
-    fwrite(entr, sizeof(posentry_t), 1, f);
+    bool ok = fseek(f, meta.last * sizeof(*entr), SEEK_SET) == 0 &&
+        fwrite(entr, sizeof(*entr), 1, f) == 1 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (!ok) ESP_LOGE(TAG, "Cannot persist track record: %s", strerror(errno));
+    return ok;
 }
 
 
@@ -388,14 +423,10 @@ static void write_entry(posentry_t* entr, FILE* f) {
 
 static bool read_entry(posentry_t* entr, FILE* f, uint16_t pos) {
     memset(entr, 0, sizeof(posentry_t));
-    if ( fseek(f, pos*sizeof(posentry_t), SEEK_SET) == -1) {
+    if (!f || fseek(f, pos*sizeof(posentry_t), SEEK_SET) != 0) {
         ESP_LOGE(TAG, "read_entry - file seek error: pos=%d. %s", pos, strerror(errno));
         return false;
     }
-    fread(entr, sizeof(posentry_t), 1, f); 
-    return true;
+    return fread(entr, sizeof(posentry_t), 1, f) == 1;
 }
-
-
-
 

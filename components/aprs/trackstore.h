@@ -35,6 +35,12 @@ typedef struct _meta {
     blkno_t lastblk, firstblk;
 } ts_meta_t;
 
+typedef struct {
+    uint32_t generation;
+    blkno_t block;
+    uint16_t first, count;
+} trackstore_batch_t;
+
 
 void trackstore_start();
 void trackstore_stop();
@@ -44,5 +50,7 @@ posdata_t* trackstore_get(posdata_t* pbuf);
 posentry_t* trackstore_peek(posentry_t* pbuf);
 void trackstore_reset();
 int trackstore_nEntries();
+size_t trackstore_peek_batch(posentry_t *entries, size_t capacity, trackstore_batch_t *batch);
+bool trackstore_ack_batch(const trackstore_batch_t *batch);
 
 #endif

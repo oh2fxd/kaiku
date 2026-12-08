@@ -43,6 +43,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdatomic.h>
 #include "system.h"
 #include "defines.h"
 #include "config.h"
@@ -66,12 +67,25 @@
 static void rf2inet(FBUF *);
 static void inet2rf(char *);
 
-static bool _igate_on = false;
-static bool _igate_run = false; 
-static uint32_t _icount = 0;
-static uint32_t _rcvd = 0;
-static uint32_t _tracker_icount = 0;
-static uint8_t  _subscription;
+typedef enum { IGATE_STOPPED, IGATE_WAITING, IGATE_CONNECTING, IGATE_ONLINE } igate_state_t;
+static atomic_bool _igate_on;
+static atomic_int igate_state = IGATE_STOPPED;
+static atomic_uint generation;
+#define _igate_run (atomic_load(&igate_state) == IGATE_ONLINE)
+static atomic_uint _icount, _rcvd, _tracker_icount;
+static mutex_t activation_lock;
+static TaskHandle_t main_task;
+
+/* A delayed worker must never write an old frame/login into a newer session.
+ * The activation lock orders generation changes with serialized socket writes. */
+static bool write_session(char *data, int len, unsigned session)
+{
+    mutex_lock(activation_lock);
+    bool ok = _igate_on && _igate_run && session == atomic_load(&generation) &&
+        inet_write(data, len);
+    mutex_unlock(activation_lock);
+    return ok;
+}
 
 static FBQ rxqueue;           /* Frames from radio or tracker */
 extern fbq_t* outframes;      /* Frames to be transmitted on radio */
@@ -102,17 +116,14 @@ uint32_t igate_tr_count()
 
 static void igate_radio(void* arg)
 {
-    sleepMs(100); 
-    while(_igate_run) {
+    for (;;) {
         FBUF frame = fbq_get(&rxqueue);
-        if (fbuf_length(&frame) > 2) {
+        if (_igate_on && _igate_run && fbuf_length(&frame) >= AX25_HDR_LEN(0)) {
             _rcvd++;
             rf2inet(&frame);
         }   
         fbuf_release(&frame);
-        sleepMs(100);
     }
-    vTaskDelete(NULL);
 }
 
 
@@ -126,7 +137,6 @@ static void igate_radio(void* arg)
  *******************************************/
 
 #define STACK_IGATE_BEACON  3072
-static bool _beacon_started = false;
 
 static void igate_beacon(void* arg)
 {
@@ -155,6 +165,7 @@ static void igate_beacon(void* arg)
         elapsed = 0;
 
         char line[FRAME_LEN];
+        unsigned session = atomic_load(&generation);
         int n = igate_beacon_frame(line, sizeof(line) - 3);
         if (n <= 0) {
             ESP_LOGD(TAG, "No position to upload");
@@ -162,8 +173,8 @@ static void igate_beacon(void* arg)
         }
         line[n] = '\r';
         line[n + 1] = '\n';
-        inet_write(line, n + 2);
-        ESP_LOGI(TAG, "Own position uploaded to APRS-IS");
+        if (write_session(line, n + 2, session))
+            ESP_LOGI(TAG, "Own position uploaded to APRS-IS");
     }
 }
 
@@ -176,6 +187,7 @@ static void igate_beacon(void* arg)
 
 bool igate_send_position(void)
 {
+    unsigned session = atomic_load(&generation);
     if (!_igate_run)
         return false;
     char line[FRAME_LEN];
@@ -184,7 +196,7 @@ bool igate_send_position(void)
         return false;
     line[n] = '\r';
     line[n + 1] = '\n';
-    inet_write(line, n + 2);
+    if (!write_session(line, n + 2, session)) return false;
     ESP_LOGI(TAG, "Own position uploaded to APRS-IS (manual)");
     return true;
 }
@@ -198,83 +210,63 @@ bool igate_send_position(void)
 
 static void igate_main(void* arg)
 {
+    (void)arg;
     char host[INET_NAME_LENGTH]; 
-    uint16_t port;
     char frame[FRAME_LEN];
-    sleepMs(1000);
-    ESP_LOGI(TAG, "Main thread started..");
-    
-    while (_igate_on) {
-        /* connect-to-aprs-is */ 
-        get_str_param("IGATE.HOST", host, INET_NAME_LENGTH, DFL_IGATE_HOST); 
-        port = get_u16_param("IGATE.PORT", DFL_IGATE_PORT);
-
-        int res = -1, tries = 0;
+    for (;;) {
+        atomic_store(&igate_state, IGATE_STOPPED);
+        while (!_igate_on)
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        unsigned session = atomic_load(&generation);
+        atomic_store(&igate_state, IGATE_WAITING);
         wifi_enable(true);
-        sleepMs(2000);
-        
-        while (!wifi_isConnected() 
-                || ((res = inet_open(host, port)) != 0 && tries++ < 3))
-            sleepMs(10000);
-  
-        if (_igate_on && res == 0) {
-            /* Connected ok. Await welcome text */
-            inet_read(frame, FRAME_LEN);
-            ESP_LOGI(TAG, "Connected to %s:%d", host, port);
-            beeps("--.  "); blipUp();
-            _igate_run = true;
-    
-            // Login using username/passcode and (option) sende filter-string
+        while (_igate_on && session == atomic_load(&generation)) {
+            if (!wifi_isConnected()) {
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+                continue;
+            }
+            get_str_param("IGATE.HOST", host, sizeof(host), DFL_IGATE_HOST);
+            uint16_t port = get_u16_param("IGATE.PORT", DFL_IGATE_PORT);
+            atomic_store(&igate_state, IGATE_CONNECTING);
+            if (inet_open(host, port) != 0) {
+                atomic_store(&igate_state, IGATE_WAITING);
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10000));
+                continue;
+            }
+            if (!_igate_on || session != atomic_load(&generation)) break;
+            inet_read(frame, sizeof(frame));
             char uname[CRED_LENGTH];
             char filter[CRED_LENGTH];
-            uint16_t pass;
             get_str_param("IGATE.USER", uname, CRED_LENGTH, DFL_IGATE_USER);
-            pass = get_u16_param("IGATE.PASS", 0);
-            get_str_param("IGATE.FILTER", filter, CRED_LENGTH, DFL_IGATE_FILTER);      
-            igate_login(uname, pass, filter);
-
-            if (!_beacon_started) {
-                _beacon_started = true;
-                xTaskCreatePinnedToCore(&igate_beacon, "Igate Beacon",
-                    STACK_IGATE_BEACON, NULL, NORMALPRIO, NULL, CORE_IGATE);
+            uint16_t pass = get_u16_param("IGATE.PASS", 0);
+            get_str_param("IGATE.FILTER", filter, CRED_LENGTH, DFL_IGATE_FILTER);
+            mutex_lock(activation_lock);
+            if (!_igate_on || session != atomic_load(&generation)) {
+                mutex_unlock(activation_lock);
+                break;
             }
-
-            /* Start child thread to listen for frames from radio or tracker */
-            xTaskCreatePinnedToCore(&igate_radio, "Igate Radio", 
-                STACK_IGATE_RADIO, NULL, NORMALPRIO, NULL, CORE_IGATE_RADIO);
-    
-            _subscription = APRS_SUBSCRIBE_RX(&rxqueue);
-           
-            /* Listen for data from APRS/IS server */
-            while (_igate_on) {
-                int len = inet_read(frame, FRAME_LEN); 
-                if (len <= 0) {
-                    ESP_LOGD(TAG, "Empty line from server");
-                    break;
-                }
+            igate_login(uname, pass, filter);
+            if (inet_isConnected())
+                atomic_store(&igate_state, IGATE_ONLINE);
+            mutex_unlock(activation_lock);
+            while (_igate_on && session == atomic_load(&generation)) {
+                int len = inet_read(frame, sizeof(frame));
+                if (len == INET_READ_IDLE) continue;
+                if (len <= 0) break;
                 if (frame[0] != '#')
                     inet2rf(frame);
                 else
                     ESP_LOGD(TAG, "%s", frame);
             }
-    
-            /* Unsubscribe and terminate child thread */
-            _igate_run = false; 
-            fbq_signal(&rxqueue, SRC_IGATE);
-            sleepMs(50);
-            APRS_UNSUBSCRIBE_RX(_subscription);
-            
-            /* Connection failure. Wait for 2 minutes */
-            if (_igate_on) {
-                ESP_LOGW(TAG, "Connection failed");
-                beeps(" --. ..-.");
-                for (int i=0; i<60 && _igate_on; i++)
-                    sleepMs(2000);
-            }  
+            atomic_store(&igate_state, IGATE_WAITING);
+            inet_close();
+            if (_igate_on && session == atomic_load(&generation))
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(120000));
         }
+        atomic_store(&igate_state, IGATE_STOPPED);
+        inet_close();
+        fbq_clear(&rxqueue);
     }
-    beeps("--.  "); blipDown();
-    vTaskDelete(NULL);
 }
 
 
@@ -284,6 +276,19 @@ static void igate_main(void* arg)
 
 void igate_init() {
     fbq_init(&rxqueue, HDLC_DECODER_QUEUE_SIZE);
+    activation_lock = mutex_create();
+    configASSERT(activation_lock);
+    uint8_t subscription = APRS_SUBSCRIBE_RX(&rxqueue);
+    configASSERT(subscription != UINT8_MAX);
+    BaseType_t created = xTaskCreatePinnedToCore(igate_main, "Igate Main", STACK_IGATE,
+        NULL, NORMALPRIO, &main_task, CORE_IGATE);
+    configASSERT(created == pdPASS);
+    created = xTaskCreatePinnedToCore(igate_radio, "Igate Radio", STACK_IGATE_RADIO,
+        NULL, NORMALPRIO, NULL, CORE_IGATE_RADIO);
+    configASSERT(created == pdPASS);
+    created = xTaskCreatePinnedToCore(igate_beacon, "Igate Beacon", STACK_IGATE_BEACON,
+        NULL, NORMALPRIO, NULL, CORE_IGATE);
+    configASSERT(created == pdPASS);
     if (GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON))
         igate_activate(true);
 }
@@ -297,17 +302,17 @@ void igate_init() {
 
 void igate_activate(bool m) 
 {
+    mutex_lock(activation_lock);
     bool tstart = m && !_igate_on;
     bool tstop = !m && _igate_on;
   
     _igate_on = m;
+    if (tstart || tstop) atomic_fetch_add(&generation, 1);
     FBQ* mq = (_igate_on? &rxqueue : NULL);
    
     if (tstart) {
       /* Subscribe to RX (and tracker) packets and start treads */
         tracker_setGate(mq);
-        xTaskCreatePinnedToCore(&igate_main, "Igate Main", 
-            STACK_IGATE, NULL, NORMALPRIO, NULL, CORE_IGATE);
         hlist_start();
     
         /* Turn on radio and decoder */
@@ -323,11 +328,12 @@ void igate_activate(bool m)
         radio_release();
 #endif
         /* Close internet connection */
-        inet_close(); 
-        sleepMs(100);
+        atomic_store(&igate_state, IGATE_STOPPED);
         tracker_setGate(NULL);       
         _icount = _rcvd = _tracker_icount = 0;
     }
+    if (tstart || tstop) xTaskNotifyGive(main_task);
+    mutex_unlock(activation_lock);
 }
 
 
@@ -339,6 +345,7 @@ void igate_activate(bool m)
 
 static void rf2inet(FBUF *frame) 
 {
+    unsigned session = atomic_load(&generation);
     FBUF newHdr;
     char buf[FRAME_LEN+2];
     char mycall_s[10];
@@ -350,9 +357,20 @@ static void rf2inet(FBUF *frame)
   
     fbuf_reset(frame);
     uint8_t ndigis =  ax25_decode_header(frame, &from, &to, digis, &ctrl, &pid);
+    if (ndigis > 7 || ctrl != FTYPE_UI || pid != PID_NO_L3 ||
+        fbuf_length(frame) <= AX25_HDR_LEN(ndigis))
+        return;
     fbuf_getChar(frame); // type
     bool own = addrCmp(&mycall, &from); 
   
+    /* Honor RF privacy markers in every digipeater address, before allocating
+     * a header. These are path elements, not the destination callsign. */
+    for (uint8_t i = 0; i < ndigis; i++)
+        if (!strncmp(digis[i].callsign, "TCP", 3) ||
+            !strcmp(digis[i].callsign, "NOGATE") ||
+            !strcmp(digis[i].callsign, "RFONLY"))
+            return;
+
     /* Dont igate it if it is igated earlier */
     if (hlist_duplicate(&from, &to, frame, ndigis)) {
         ESP_LOGD(TAG, "Frame duplicate");
@@ -368,8 +386,6 @@ static void rf2inet(FBUF *frame)
     fbuf_putstr(&newHdr, buf);
     
     if (ndigis > 0) {
-        if (strncmp(buf, "TCP", 3)==0 || strncmp(buf, "NOGATE", 6)==0 || strncmp(buf, "RFONLY", 6)==0)
-            return;
         fbuf_putstr(&newHdr, ",");
         fbuf_putstr(&newHdr, digis2str(buf, ndigis, digis, false)); 
     }
@@ -382,20 +398,25 @@ static void rf2inet(FBUF *frame)
     /* Replace header in original packet with new header. 
      * Do this non-destructively: Just add rest of existing packet to new header 
      */
-    fbuf_connect(&newHdr, frame, AX25_HDR_LEN(ndigis) );
+    if (!fbuf_connect(&newHdr, frame, AX25_HDR_LEN(ndigis))) {
+        fbuf_release(&newHdr);
+        return;
+    }
   
     /* Send to internet server */
     int len = fbuf_read(&newHdr, FRAME_LEN, buf); 
     buf[len] = '\r';
     buf[len+1] = '\n';
-    inet_write(buf, len+2);
+    bool sent = write_session(buf, len+2, session);
     buf[len] = '\0';
     if (!own) beeps(". ");
     ESP_LOGI(TAG, "Frame gated to inet.."); 
     ESP_LOGD(TAG, "%s", buf);
     
     fbuf_release(&newHdr);
-    if (own) _tracker_icount++; else _icount++;
+    if (sent) {
+        if (own) _tracker_icount++; else _icount++;
+    }
 }
 
 
@@ -420,20 +441,15 @@ static void inet2rf(char *frame) {
 
 void igate_login(char* user, uint16_t pass, char* filter) 
 {
-    int n=0;
     char buf[128];
     /* aprs.fi renders the "vers" token as the station's Device string, so it
      * carries the profile as well: "Kaiku-EE-OH2FXD 4.7-iGate". */
-    n = sprintf(buf, "user %s pass %d vers %s %s-iGate", user, pass, FW_VERS, VERSION_SSTRING);
-    ESP_LOGD(TAG, "Login string: %s", buf);
-    inet_write(buf, n);
-  
-    if (strlen(filter) > 1) 
-        n = sprintf(buf, " filter %s\r\n", filter);
+    int n = snprintf(buf, sizeof(buf), "user %s pass %u vers %s %s-iGate%s%s\r\n",
+                     user, pass, FW_VERS, VERSION_SSTRING,
+                     strlen(filter) > 1 ? " filter " : "",
+                     strlen(filter) > 1 ? filter : "");
+    if (n > 0 && n < sizeof(buf))
+        inet_write(buf, n);
     else
-        n = sprintf(buf, "\r\n");
-    inet_write(buf, n);
-    inet_read(buf, 128);
-    ESP_LOGD(TAG, "%s", buf);
+        ESP_LOGE(TAG, "APRS-IS login exceeds buffer");
 }
-

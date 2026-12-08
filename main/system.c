@@ -316,67 +316,15 @@ static esp_err_t resolve_ota_urls(ota_urls_t *urls, bool *current, bool *use_man
     return urls->firmware[0] ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
-static esp_err_t write_webapp_image(const esp_partition_t *part, const uint8_t *image)
-{
-    esp_err_t err = esp_partition_erase_range(part, 0, part->size);
-    if (err == ESP_OK)
-        err = esp_partition_write(part, 0, image, part->size);
-    return err;
-}
-
-typedef struct {
-    const esp_partition_t *part;
-    uint8_t *image;
-} webapp_backup_t;
-
-static void restore_webapp(const webapp_backup_t *backup)
-{
-    if (!backup->image)
-        return;
-
-    esp_err_t err = fatfs_unmount_webapp();
-    if (err == ESP_OK)
-        err = write_webapp_image(backup->part, backup->image);
-    if (err == ESP_OK)
-        err = fatfs_mount_webapp();
-    if (err != ESP_OK)
-        ESP_LOGE(TAG, "Webapp restore failed: %s", esp_err_to_name(err));
-}
-
-static esp_err_t replace_webapp(const esp_partition_t *part, const uint8_t *image,
-                                webapp_backup_t *backup)
-{
-    uint8_t *previous = heap_caps_malloc(part->size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!previous)
-        return ESP_ERR_NO_MEM;
-
-    esp_err_t err = esp_partition_read(part, 0, previous, part->size);
-    if (err == ESP_OK)
-        err = fatfs_unmount_webapp();
-    if (err == ESP_OK) {
-        *backup = (webapp_backup_t){ .part = part, .image = previous };
-        err = write_webapp_image(part, image);
-        if (err == ESP_OK)
-            err = fatfs_mount_webapp();
-        if (err == ESP_OK)
-            return ESP_OK;
-        restore_webapp(backup);
-        backup->image = NULL;
-    }
-
-    free(previous);
-    return err;
-}
-
 /******************************************************************************
  * Upgrade webapp over HTTPS.
  * Runs when the chosen release or explicit configuration provides a web UI.
  ******************************************************************************/
 
-static esp_err_t webapp_upgrade(const char *url, const char *cert, webapp_backup_t *backup)
+static esp_err_t webapp_upgrade(const char *url, const char *cert)
 {
     if (!url[0])
-        return ESP_OK;
+        return webapp_cancel_pending();
 
     const esp_partition_t *part = esp_partition_find_first(
         ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, WEBAPP_PARTITION_LABEL);
@@ -392,7 +340,7 @@ static esp_err_t webapp_upgrade(const char *url, const char *cert, webapp_backup
 
     esp_err_t err = download_ota_url(url, cert, &download);
     if (err == ESP_OK)
-        err = download.received == part->size ? replace_webapp(part, download.image, backup)
+        err = download.received == part->size ? webapp_stage_image(download.image, part->size)
                                              : ESP_ERR_INVALID_SIZE;
     free(download.image);
     return err;
@@ -462,8 +410,7 @@ static esp_err_t perform_firmware_upgrade(bool *installed)
     beeps("..-. .--");
     sleepMs(500);
 
-    webapp_backup_t backup = {0};
-    err = webapp_upgrade(urls->webapp, cert, &backup);
+    err = webapp_upgrade(urls->webapp, cert);
     if (err == ESP_OK) {
         esp_http_client_config_t config = {
             .url = urls->firmware,
@@ -489,11 +436,12 @@ static esp_err_t perform_firmware_upgrade(bool *installed)
         beeps("--- -.-");
     } else {
         ESP_LOGE(TAG, "OTA failed: %s", esp_err_to_name(err));
-        restore_webapp(&backup);
+        esp_err_t cancel_err = webapp_cancel_pending();
+        if (cancel_err != ESP_OK)
+            ESP_LOGW(TAG, "Cannot retire pending UI: %s", esp_err_to_name(cancel_err));
         fw_restore_radio();
     }
 
-    free(backup.image);
     free(custom_cert);
     free(urls);
     return err;

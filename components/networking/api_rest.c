@@ -38,6 +38,8 @@
 #include "gui.h"
 #include "stations.h"
 #include "gps.h"
+#include "radio.h"
+#include "settings_validate.h"
 
 #define JSON_FLOAT(root, id) ((float) JSON_GETITEM(root, id, double, 0))
 
@@ -47,6 +49,29 @@ extern void hdl_txlow(bool on);
 
 #define TAG "rest"
 
+static bool validate_settings(httpd_req_t *req, cJSON *root, settings_group_t group)
+{
+    char error[96];
+    if (!settings_validate(root, group, AP_MAX_ALTERNATIVES, error, sizeof(error))) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, error);
+        return false;
+    }
+    config_clear_error();
+    return true;
+}
+
+static esp_err_t settings_saved(httpd_req_t *req, cJSON *root, const char *message)
+{
+    cJSON_Delete(root);
+    commit_param();
+    if (config_write_error() != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "Settings could not be persisted");
+        return ESP_FAIL;
+    }
+    return httpd_resp_sendstr(req, message);
+}
 
 
 
@@ -108,7 +133,7 @@ static esp_err_t system_info_handler(httpd_req_t *req)
 
 static esp_err_t aprs_get_handler(httpd_req_t *req)
 {
-    char buf[64];
+    char buf[70];
     rest_cors_enable(req); 
     httpd_resp_set_type(req, "application/json");
     CHECK_AUTH(req);
@@ -120,7 +145,7 @@ static esp_err_t aprs_get_handler(httpd_req_t *req)
     get_str_param("SYMBOL", buf, 64, DFL_SYMBOL);
     cJSON_AddStringToObject(root, "symbol", buf);
     
-    get_str_param("DIGIPATH", buf, 64, DFL_DIGIPATH);
+    get_str_param("DIGIPATH", buf, sizeof(buf), DFL_DIGIPATH);
     cJSON_AddStringToObject(root, "path", buf );
     
     get_str_param("REP.COMMENT", buf, 64, DFL_REP_COMMENT);
@@ -178,11 +203,16 @@ extern void hdl_txpower(uint8_t po);
 
 static esp_err_t aprs_put_handler(httpd_req_t *req) 
 {
-    char buf[32];
+    char buf[70];
     ESP_LOGI(TAG, "aprs_put_handler");
     cJSON *root;   
     rest_cors_enable(req); 
     CHECK_JSON_INPUT(req, root);
+#if defined(ARCTIC4_UHF)
+    if (!validate_settings(req, root, SETTINGS_APRS_LORA)) return ESP_FAIL;
+#else
+    if (!validate_settings(req, root, SETTINGS_APRS_VHF)) return ESP_FAIL;
+#endif
     
     strncpy(buf, JSON_STR(root, "mycall"), sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = '\0';
@@ -208,8 +238,10 @@ static esp_err_t aprs_put_handler(httpd_req_t *req)
             set_bin_param("pos", &pos, sizeof(latlong_t));
             gps_getstored();
         }
-        else
+        else {
             delete_param("pos");
+            gps_getstored();
+        }
     }
     
     set_u16_param("MAXPAUSE", JSON_U16(root, "maxpause"));
@@ -239,12 +271,18 @@ static esp_err_t aprs_put_handler(httpd_req_t *req)
     set_i32_param("TXFREQ",    JSON_INT(root, "txfreq"));
     set_i32_param("RXFREQ",    JSON_INT(root, "rxfreq"));
     set_byte_param("TXLOW.on", JSON_BOOL(root, "txlow"));
+    bool tuned = radio_setFreq(JSON_INT(root, "txfreq"), JSON_INT(root, "rxfreq"));
     hdl_txlow(JSON_BOOL(root, "txlow"));
+    if (!tuned && radio_is_on()) {
+        cJSON_Delete(root);
+        commit_param();
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "Settings saved, but radio tuning failed");
+        return ESP_FAIL;
+    }
 #endif
     
-    cJSON_Delete(root);
-    httpd_resp_sendstr(req, "PUT digi/igate settings successful");
-    return ESP_OK;
+    return settings_saved(req, root, "APRS settings saved");
 }
 
 
@@ -298,6 +336,11 @@ static esp_err_t digi_put_handler(httpd_req_t *req)
     cJSON *root;    
     rest_cors_enable(req); 
     CHECK_JSON_INPUT(req, root);
+#if defined(ARCTIC4_UHF)
+    if (!validate_settings(req, root, SETTINGS_DIGI_LORA)) return ESP_FAIL;
+#else
+    if (!validate_settings(req, root, SETTINGS_DIGI_VHF)) return ESP_FAIL;
+#endif
 
     set_byte_param("DIGI.WIDE1.on", JSON_BOOL(root, "wide1"));
     set_byte_param("DIGI.WIDE2.on", JSON_BOOL(root, "wide2"));
@@ -326,9 +369,7 @@ static esp_err_t digi_put_handler(httpd_req_t *req)
     else
         hdl_tracker(true);
 
-    cJSON_Delete(root);
-    httpd_resp_sendstr(req, "PUT digi/igate settings successful");
-    return ESP_OK;
+    return settings_saved(req, root, "Digipeater/iGate settings saved");
 }
 
 
@@ -394,6 +435,7 @@ static esp_err_t wifi_put_handler(httpd_req_t *req)
     cJSON *root;  
     rest_cors_enable(req);
     CHECK_JSON_INPUT(req, root);
+    if (!validate_settings(req, root, SETTINGS_WIFI)) return ESP_FAIL;
  
     const char *api_key = JSON_STR(root, "apikey");
     if (*api_key && !rest_valid_api_key(api_key)) {
@@ -420,7 +462,7 @@ static esp_err_t wifi_put_handler(httpd_req_t *req)
     for (int i = 0; i < AP_MAX_ALTERNATIVES; i++) {
         char field[16];
         snprintf(field, sizeof(field), "ap_%d_ssid", i);
-        const char *ssid = cJSON_GetStringValue(cJSON_GetObjectItem(root, field));
+        const char *ssid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, field));
         if (ssid == NULL)
             continue;
 
@@ -435,7 +477,7 @@ static esp_err_t wifi_put_handler(httpd_req_t *req)
         bool same_ssid = exists && strcmp(ssid, ap.ssid) == 0;
         snprintf(ap.ssid, sizeof(ap.ssid), "%s", ssid);
         snprintf(field, sizeof(field), "ap_%d_pw", i);
-        const cJSON *password_field = cJSON_GetObjectItem(root, field);
+        const cJSON *password_field = cJSON_GetObjectItemCaseSensitive(root, field);
         const char *password = cJSON_GetStringValue(password_field);
         if (password && *password)
             snprintf(ap.passwd, sizeof(ap.passwd), "%s", password);
@@ -445,11 +487,9 @@ static esp_err_t wifi_put_handler(httpd_req_t *req)
             wifi_setApAlt(i, &ap);
     }
 
-    cJSON_Delete(root);
-    commit_param();
-    httpd_resp_sendstr(req, "PUT KEY settings successful");
+    esp_err_t result = settings_saved(req, root, "WiFi/key settings saved");
     sec_init();
-    return ESP_OK;
+    return result;
 }    
     
     
@@ -494,15 +534,20 @@ static esp_err_t misc_put_handler(httpd_req_t *req)
     cJSON *root;    
     rest_cors_enable(req); 
     CHECK_JSON_INPUT(req, root);
+    if (!validate_settings(req, root, SETTINGS_MISC)) return ESP_FAIL;
 
     
     set_byte_param("TRKLOG.on", JSON_BOOL(root, "trklog_on"));
     if (GET_BOOL_PARAM("TRKLOG.on", DFL_TRKLOG_ON))
         tracklog_on();
+    else
+        tracklog_off();
     
     set_byte_param("TRKLOG.POST.on", JSON_BOOL(root, "trkpost_on"));
-    if (GET_BOOL_PARAM("TRKLOG.POST.on", DFL_TRKLOG_ON))
+    if (GET_BOOL_PARAM("TRKLOG.POST.on", DFL_TRKLOG_POST_ON))
         tracklog_post_start();
+    else
+        tracklog_post_stop();
         
     set_byte_param("TRKLOG.INT", JSON_BYTE(root, "interv"));
     set_byte_param("TRKLOG.TTL", JSON_BYTE(root, "ttl"));
@@ -512,9 +557,7 @@ static esp_err_t misc_put_handler(httpd_req_t *req)
     set_str_param("FW.URL",      JSON_STR(root,   "fwurl"));
     set_str_param("FW.WEBAPP.URL", JSON_STR(root, "fwwurl"));
     
-    cJSON_Delete(root);
-    httpd_resp_sendstr(req, "PUT misc settings successful");
-    return ESP_OK;
+    return settings_saved(req, root, "Misc settings saved");
 } 
 
 

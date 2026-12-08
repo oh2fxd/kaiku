@@ -9,6 +9,7 @@ const esc = s => String(s === undefined || s === null ? '' : s)
   .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let tab = 'status';
+let viewGeneration = 0;
 
 /* ------------------------------------------------------------------ */
 /* role: the same firmware serves as iGate or tracker                  */
@@ -188,16 +189,17 @@ async function withSave(desc, data, path, view, after) {
 /* views                                                               */
 /* ------------------------------------------------------------------ */
 
-async function viewStatus(v) {
+async function viewStatus(v, current = () => true) {
   const [info, aprs] = await Promise.all([
     AT.get('/api/info'), AT.get('/api/aprs')
   ]);
+  if (!current()) return;
   const pct = Number(info.vpercent);
   const batt = [
     info.vbatt + ' V',
     (pct >= 0 && pct <= 100 ? pct + '%' : ''),
     info.charging ? 'charging' : ''
-  ].filter(Boolean).join(' &middot; ');
+  ].filter(Boolean).join(' \u00b7 ');
 
   $('dev').textContent = aprs.mycall + ' \u00b7 ' + info.version;
 
@@ -205,14 +207,14 @@ async function viewStatus(v) {
     ['Device', info.device],
     ['Firmware', info.version],
     ['Serial', info.serialno],
-    ['Battery', batt + ' <span class="hint">' + esc(info.battstatus) + '</span>'],
+    ['Battery', batt + ' (' + info.battstatus + ')'],
     ['WiFi', info.ap + ' (' + info.ipaddr + ')'],
     ['SoftAP', info.softap ? 'enabled' : 'off'],
     ['Heap', Math.round(info.heap / 1024) + ' kB free'],
     ['Flash', Math.round(info.flash / 1048576) + ' MB'],
     ['Filesystem', Math.round(info.freefs / 1024) + ' / ' + Math.round(info.sizefs / 1024) + ' kB free'],
     ['MAC', info.macaddr]
-  ].map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + r[1] + '</td></tr>').join('');
+  ].map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + esc(r[1]) + '</td></tr>').join('');
 
   v.innerHTML = '<div class="card"><table class="kv">' + rows + '</table></div>' +
     '<div class="row"><button id="refresh">Refresh</button></div>';
@@ -235,8 +237,10 @@ function clock(t) {
 }
 
 function distance(r) {
-  if (r.dist === undefined || r.dist === null) return '&#8212;';
-  return r.dist < 1000 ? r.dist + ' m' : (r.dist / 1000).toFixed(1) + ' km';
+  if (r.dist === undefined || r.dist === null || !Number.isFinite(Number(r.dist)))
+    return '&#8212;';
+  const meters = Number(r.dist);
+  return meters < 1000 ? meters + ' m' : (meters / 1000).toFixed(1) + ' km';
 }
 
 async function rxRows() {
@@ -254,16 +258,25 @@ async function rxRows() {
     ).join('') + '</tbody></table>';
 }
 
-async function viewRx(v) {
+async function viewRx(v, current = () => true) {
+  const rows = await rxRows();
+  if (!current()) return;
   v.innerHTML = '<h2>Heard stations</h2>' +
     '<p class="hint">Last 50 stations, newest first. A station is updated in place when it is heard again.</p>' +
-    '<div id="rxbox" class="card">' + await rxRows() + '</div>';
+    '<div id="rxbox" class="card">' + rows + '</div>';
   stopRxRefresh();
+  let refreshing = false;
   rxTimer = setInterval(async () => {
+    if (!current() || refreshing) return;
     const box = $('rxbox');
     if (!box || tab !== 'rx') { stopRxRefresh(); return; }
-    try { box.innerHTML = await rxRows(); }
-    catch (e) { stopRxRefresh(); fail(e); }
+    refreshing = true;
+    try {
+      const html = await rxRows();
+      if (current()) box.innerHTML = html;
+    } catch (e) {
+      if (current()) { stopRxRefresh(); fail(e); }
+    } finally { refreshing = false; }
   }, 5000);
 }
 
@@ -296,7 +309,7 @@ const APRS_FIELDS = [
   { id: 'mycall', label: 'Callsign', extra: 'maxlength="9" autocapitalize="characters"' },
   { id: 'symbol', label: 'Station symbol', type: 'sel', opts: SYMBOLS },
   { id: 'path', label: 'Path', extra: 'maxlength="60" autocapitalize="characters"' },
-  { id: 'comment', label: 'Status comment', extra: 'maxlength="60"' },
+  { id: 'comment', label: 'Status comment', extra: 'maxlength="39"' },
   { id: 'txfreq', label: 'TX frequency (MHz)', type: 'mhz' },
   { id: 'txlow', label: 'Low TX power (0.5 W; off = 2 W)', type: 'bool' },
   { id: 'maxpause', label: 'Max pause (s)', type: 'num' },
@@ -340,7 +353,7 @@ function mountMap(lat, lon) {
   if (!window.L) {
     el.innerHTML = '<p class="hint">Loading map&hellip;</p>';
     loadLeaflet(err => {
-      if (!document.getElementById('map')) return;
+      if (document.getElementById('map') !== el) return;
       if (err) $('map').innerHTML = '<p class="hint">Map needs internet access. Enter the coordinates below.</p>';
       else mountMap(lat, lon);
     });
@@ -370,8 +383,9 @@ function mountMap(lat, lon) {
   setTimeout(() => map.invalidateSize(), 0);
 }
 
-async function viewAprs(v) {
+async function viewAprs(v, current = () => true) {
   const d = await AT.get('/api/aprs');
+  if (!current()) return;
   const fields = symbolFields(d.symbol);
   v.innerHTML = '<h2>Station</h2>' +
     '<p class="hint">Callsign, symbol and beaconing for the tracker profile.</p>' +
@@ -405,8 +419,9 @@ function aprsPasscode(call) {
  * GNSS, so the map lives here. The tracker takes its position from GNSS.
  * The callsign and symbol are the iGate's own: the firmware keeps a separate
  * pair per profile, so switching roles never changes the other one. */
-async function viewIgate(v) {
+async function viewIgate(v, current = () => true) {
   const [d, a] = await Promise.all([AT.get('/api/digi'), AT.get('/api/aprs')]);
+  if (!current()) return;
   applyRole(d.igateOn ? 'iGate' : 'Tracker');
   const idFields = [
     { id: 'mycall', label: 'Callsign', extra: 'autocapitalize="characters"' },
@@ -440,9 +455,9 @@ async function viewIgate(v) {
       /* PUT /api/digi rewrites every field it is given, so start from the
        * values just read and override only the ones on the form. */
       const form = formRead(IGATE_FIELDS, cur);
-      await AT.put('/api/digi', Object.assign({}, d, form));
       const id = formRead(idFields, cur);
       const pos = formRead(POS_FIELDS, a);
+      await AT.put('/api/digi', Object.assign({}, d, form));
       const identity = id.mycall !== a.mycall || id.symbol !== a.symbol;
       const moved = pos.poslat !== (Number(a.poslat) || 0) ||
                     pos.poslon !== (Number(a.poslon) || 0);
@@ -467,8 +482,9 @@ async function viewIgate(v) {
   };
 }
 
-async function viewWifi(v) {
+async function viewWifi(v, current = () => true) {
   const d = await AT.get('/api/wifi');
+  if (!current()) return;
   const fields = [
     { id: 'apssid', label: 'This device SoftAP', extra: 'readonly' },
     { id: 'appass', label: 'New SoftAP password', type: 'pass' }
@@ -494,18 +510,21 @@ async function viewWifi(v) {
 /* ------------------------------------------------------------------ */
 
 async function select(name) {
+  const generation = ++viewGeneration;
+  const current = () => generation === viewGeneration;
   tab = name;
   stopRxRefresh();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   const v = $('view');
   v.innerHTML = '<p class="hint">Loading\u2026</p>';
   try {
-    if (name === 'status') await viewStatus(v);
-    else if (name === 'rx') await viewRx(v);
-    else if (name === 'aprs') await viewAprs(v);
-    else if (name === 'igate') await viewIgate(v);
-    else await viewWifi(v);
+    if (name === 'status') await viewStatus(v, current);
+    else if (name === 'rx') await viewRx(v, current);
+    else if (name === 'aprs') await viewAprs(v, current);
+    else if (name === 'igate') await viewIgate(v, current);
+    else await viewWifi(v, current);
   } catch (e) {
+    if (!current()) return;
     if (e && e.auth) { v.innerHTML = ''; fail(e); return; }
     v.innerHTML = '<p class="err">' + esc(e.message) + '</p>';
   }

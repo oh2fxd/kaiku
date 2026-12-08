@@ -19,6 +19,17 @@ multiple GATT operations, and a single operation can contain multiple frames.
 Only port 0 data frames are passed to the AX.25 encoder. The KISS payload is raw
 AX.25 without the radio HDLC FCS; Kaiku's HDLC encoder adds FCS for RF output.
 
+### Authorization
+
+Every connection requires authenticated, encrypted pairing. Connect a local USB
+console and enter the fresh six-digit passkey printed there on the BLE client.
+Unauthenticated writes are rejected and RX/role notifications are withheld.
+There is no unattended “Just Works” pairing and no saved bond: reconnecting
+requires another passkey. The HTTPS API key does not authorize BLE.
+
+Clients must support passkey pairing before reading the role or sending KISS
+data. Disconnecting discards partial KISS input and queued, unsent BLE frames.
+
 The Kaiku role characteristic is one byte:
 
 | Value | Meaning |

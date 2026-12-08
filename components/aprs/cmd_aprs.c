@@ -225,11 +225,11 @@ void hdl_txlow(bool on) {
 }
 
 void hdl_txfreq(int32_t freq) {
-    radio_setFreq(freq, -1); 
+    radio_setFreq(freq, 0);
 }
 
 void hdl_rxfreq(int32_t freq) {
-    radio_setFreq(-1, freq); 
+    radio_setFreq(0, freq);
 }
 
 
@@ -597,5 +597,4 @@ void register_aprs()
     ADD_CMD("digi-meta",   &_param_digi_meta,   "Add metainfo to digipeated packets (use with care)", "[on|off]"); 
 #endif
 }
-
 

@@ -34,13 +34,15 @@ void str2addr(addr_t* addr, const char* string, bool digi)
 {
    register uint8_t ssid = 0;
    register uint8_t i;
-   for (i=0; i<7 && string[i] != 0; i++) {
+   for (i=0; i<6 && string[i] != 0; i++) {
       if (string[i] == '-') {
          ssid = (uint8_t) atoi( string+i+1 );
          break;
       }
       addr->callsign[i] = toupper( (uint8_t) string[i] );  
    }
+   if (i == 6 && string[i] == '-')
+       ssid = (uint8_t) atoi(string + i + 1);
    addr->callsign[i] = 0;
    addr->ssid = ssid & 0x0f; 
    addr->flags = (digi ? FLAG_DIGI : 0);
@@ -209,7 +211,7 @@ void ax25_encode_header(FBUF* b, addr_t* from,
     
     fbuf_putChar(b, ctrl);           // CTRL field
     if ((ctrl & 0x01) == 0  ||       // PID (and data) field, only if I frame
-         ctrl == FTYPE_UI)           // or UI frame
+         (ctrl & 0xef) == FTYPE_UI)  // or UI frame (with either P/F bit)
        fbuf_putChar(b, pid);        
 }
 
@@ -226,15 +228,27 @@ uint8_t ax25_decode_header(FBUF* b, addr_t* from,
                                     uint8_t* ctrl,
                                     uint8_t* pid)
 {
-    register int8_t i=-1;
-    decode_addr(b, to);
-    if (!(decode_addr(b, from) & FLAG_LAST)) 
-       for (i=0; i<7; i++)
-           if ( decode_addr(b, &digis[i]) & FLAG_LAST)   
-              break;
+    *ctrl = *pid = 0;
+    memset(from, 0, sizeof(*from));
+    memset(to, 0, sizeof(*to));
+    memset(digis, 0, sizeof(addr_t) * 7);
+    if (b->length < 15) return UINT8_MAX; /* Two addresses and control. */
+    uint8_t flags = decode_addr(b, to);
+    if (flags == UINT8_MAX || (flags & FLAG_LAST)) return UINT8_MAX;
+    flags = decode_addr(b, from);
+    if (flags == UINT8_MAX) return UINT8_MAX;
+    uint8_t n = 0;
+    while (!(flags & FLAG_LAST)) {
+        if (n >= 7 || b->length < 15 + 7 * (n + 1)) return UINT8_MAX;
+        flags = decode_addr(b, &digis[n++]);
+        if (flags == UINT8_MAX) return UINT8_MAX;
+    }
     *ctrl = fbuf_getChar(b);
-    *pid = fbuf_getChar(b);
-    return (i==-1 ? 0 : i+1);
+    if ((*ctrl & 1) == 0 || (*ctrl & 0xef) == FTYPE_UI) {
+        if (fbuf_eof(b)) return UINT8_MAX;
+        *pid = fbuf_getChar(b);
+    }
+    return n;
 }
 
 
@@ -248,18 +262,25 @@ static uint8_t decode_addr(FBUF *b, addr_t* a)
 {
     register char* c = a->callsign;
     register uint8_t x, i;
+    bool padded = false, valid = true;
     for (i=0; i<6; i++)
     {
         x = fbuf_getChar(b);
+        if (x & 1) valid = false;
         x >>= 1;
-        if (x != ASCII_SPC)
-           *(c++) = x;
+        if (x == ASCII_SPC)
+            padded = true;
+        else {
+            if (padded || !((x >= 'A' && x <= 'Z') || (x >= '0' && x <= '9')))
+                valid = false;
+            *(c++) = x;
+        }
     }
     *c = '\0';
     x = fbuf_getChar(b);
     a->ssid = (x & 0x1E) >> 1; 
     a->flags = x & 0x81;
-    return x & 0x81;
+    return valid && a->callsign[0] ? x & 0x81 : UINT8_MAX;
 }
 
 
@@ -305,6 +326,7 @@ void ax25_display_frame(FILE* os, FBUF *b)
     uint8_t ctrl;
     uint8_t pid;
     uint8_t ndigis = ax25_decode_header(b, &from, &to, digis, &ctrl, &pid);
+    if (ndigis > 7) return;
     ax25_display_addr(os, &from); 
     fputc('>', os);
     ax25_display_addr(os, &to);
@@ -344,6 +366,8 @@ int ax25_frame2str(char *buf, size_t bufsize, FBUF* b) {
     uint8_t pid;
     uint8_t ndigis = ax25_decode_header(b, &from, &to, digis, &ctrl, &pid);
     if (bufsize == 0) return 0;
+    buf[0] = '\0';
+    if (ndigis > 7) return 0;
     n = addr2str(tmp, &from);
     if ((size_t)(len + n + 1) > bufsize) { buf[len] = '\0'; return len; }
     memcpy(buf + len, tmp, n); len += n;
@@ -366,7 +390,7 @@ int ax25_frame2str(char *buf, size_t bufsize, FBUF* b) {
         n = addr2str(tmp, &digis[i]);
         
         /* Prevent buffer overflow */
-        if ((size_t)(len + n + 1) > bufsize) { 
+        if ((size_t)(len + n + 2) > bufsize) {
             buf[len] = '\0'; 
             return len; 
         }
@@ -386,8 +410,8 @@ int ax25_frame2str(char *buf, size_t bufsize, FBUF* b) {
             if ((size_t)(len + 1) >= bufsize) break;
             buf[len++] = c;
         }
-        buf[len] = '\0';
     }
+    buf[len] = '\0';
     return len;
 }
 
@@ -415,4 +439,3 @@ void ax25_str2frame(FBUF* b, char* str, uint8_t len)
     ax25_aprs_header(b, from, to, via);
     fbuf_putstr(b, text);
 }
-
