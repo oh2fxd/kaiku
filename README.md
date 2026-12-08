@@ -209,13 +209,15 @@ the display lit.
 A frame that is sent or received briefly takes over the display, then the
 rotating screens resume:
 
-* **TX**, about 1.8 s: nothing but `TX` in the large bold font with three
-  radio waves on each side, centred.
-* **RX**, 5 s: two centred lines and nothing else - the heard station's
-  callsign in the large bold font, and under it the distance and the compass
-  direction to it as text (`12.4km NE`). No APRS symbol, no compass graphic,
-  no path, no payload, no RSSI. The second line needs the device's own
-  position and is omitted without one.
+* **TX**, about 1.8 s: a framed panel with `TX` in the large bold font and
+  three radio waves on each side, centred. Nothing else.
+* **RX**, 10 s: the same frame with `RX` in the large bold font under the top
+  edge and a rule below it, then the heard station's callsign in the large
+  bold font, and under it the distance and the compass direction to it as text
+  (`12.4km NE`). The frame's signal level is shown bottom right as `-93dBm`.
+  No APRS symbol, no compass graphic, no path, no payload. The distance line
+  needs the device's own position and is omitted without one; each new frame
+  restarts the 10 s window.
 
 The splash gives way to the incoming-message popup, which always wins.
 

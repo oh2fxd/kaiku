@@ -48,7 +48,7 @@
 #define TAG "splash"
 
 #define SPLASH_TX_MS    1800    /* a frame takes about this long on air */
-#define SPLASH_RX_MS    5000    /* twice the TX window */
+#define SPLASH_RX_MS    10000   /* long enough to read the station and distance */
 
 /* Stack for the RX subscriber: string formatting, APRS position parsing
  * and one I2C frame. */

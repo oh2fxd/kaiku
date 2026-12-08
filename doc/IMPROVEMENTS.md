@@ -271,19 +271,23 @@ received frame.
 *Change:* a frame that is transmitted or received takes the display for a
 moment and then the rotation resumes.
 
-* TX splash (1.8 s): only `TX` in the bold high font, centred, with three
-  radiating arcs on each side (drawn pixel by pixel with `draw_wave()`) - no
-  addresses, no payload, no path. The intent is a logo, not a report.
-  Drawn from `hdlc_txencoder()` just before `hdlc_encode_frames()`; consuming
-  the buffer there is safe because that function rewinds it.
-* RX splash (5 s = twice the TX window): two centred lines - the station's
-  callsign in the bold high font at y=18, and at y=38 the distance (m below
-  1 km, one decimal below 10 km, whole km above) plus a 16-point compass name
-  for the bearing from us to it (`12.4km NE`). No APRS symbol, no compass
-  graphic, no payload, path, RSSI, speed or time. `bearing_name()` maps
-  degrees to N/NNE/NE/ENE/E/ESE/SE/SSE/S/SSW/SW/WSW/W/WNW/NW/NNW. The second
-  line needs our own position (`gps_get_pos()`); without one only the callsign
-  is drawn, centred at y=24.
+* TX splash (1.8 s): a framed panel holding only `TX` in the bold high font
+  with three radiating arcs on each side (drawn pixel by pixel with
+  `draw_wave()`) - no addresses, no payload, no path. The intent is a logo,
+  not a report. Drawn from `hdlc_txencoder()` just before
+  `hdlc_encode_frames()`; consuming the buffer there is safe because that
+  function rewinds it.
+* RX splash (10 s, restarted by each new frame): the same panel, with `RX` in
+  the bold high font at y=6, a rule at y=24, the station's callsign in the
+  bold high font at y=27, and at y=45 the distance (m below 1 km, one decimal
+  below 10 km, whole km above) plus a 16-point compass name for the bearing
+  from us to it (`12.4km NE`). The frame's RSSI is right-aligned at y=54 as
+  `-93dBm` when the decoder reports one. No APRS symbol, no compass graphic,
+  no payload, path, speed or time. `bearing_name()` maps degrees to
+  N/NNE/NE/ENE/E/ESE/SE/SSE/S/SSW/SW/WSW/W/WNW/NW/NNW. The distance line
+  needs our own position (`gps_get_pos()`); without one the callsign stays
+  centred and the line is skipped. Displays shorter than 60 rows get a compact
+  two-line layout without the frame.
 * The GUI thread (`gui_thread()` in `gui_menu.c`) skips `status_show()` while
   `splash_active()`, so the splash is not overwritten by the rotation.
 * Both splashes yield to the message popup (`msg_is_active()`), which wins.
