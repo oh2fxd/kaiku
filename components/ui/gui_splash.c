@@ -3,11 +3,12 @@
  *
  * Arctic Tracker - TX/RX splash screens and received-packet history.
  *
- * A frame that goes out or comes in briefly takes over the display, both
- * screens centred and with nothing on them but what the operator asked for:
- *   TX  - the two letters and three waves going out.
- *   RX  - the station's callsign, and how far away and in which direction
- *         (16-point compass name) it is.
+ * A frame that goes out or comes in briefly takes over the display as a
+ * framed panel with a tag, a rule and one or two lines of detail:
+ *   TX  - the TX tag with waves leaving it, the destination and the start of
+ *         the payload going out.
+ *   RX  - the RX tag, the station's callsign, how far away and in which
+ *         direction (16-point compass name) it is, and the signal level.
  *
  * The same RX subscriber keeps a small ring buffer of the most recent
  * frames, which the web UI shows as "RX history" (/api/rx).
@@ -200,6 +201,27 @@ static void draw_right(int x_edge, int y, const char* s, bool high, bool bold)
 }
 
 
+/* Centred text, clipped to maxw pixels so a long payload cannot run off. */
+static void draw_centered_fit(int y, const char* s, bool high, bool bold, int maxw)
+{
+    char buf[40];
+    size_t n = strnlen(s, sizeof(buf) - 1);
+    memcpy(buf, s, n);
+    buf[n] = '\0';
+    disp_setBoldFont(bold);
+    disp_setHighFont(high, false);
+    while (n > 0 && disp_textWidth(buf) > maxw)
+        buf[--n] = '\0';
+    disp_writeText((DISPLAY_WIDTH - disp_textWidth(buf)) / 2, y, buf);
+    disp_setHighFont(false, false);
+    disp_setBoldFont(false);
+}
+
+
+static void split_tnc2(const char* tnc2, char* src, int srcsz,
+                       char* info, int infosz);
+
+
 /* Take the display over for one of the two splash windows. */
 static void splash_begin(bool rx)
 {
@@ -233,20 +255,44 @@ static void draw_wave(int cx, int cy, int r, int dir, int span)
 
 
 /*
- * TX splash: nothing but the two letters and the waves going out, centred -
- * the same motif a radio uses for "transmitting".
+ * TX splash: a framed panel - the TX tag with three waves leaving it, a rule,
+ * the destination and the beginning of what is going out.
  */
-static void splash_draw_tx(void)
+static void splash_draw_tx(const char* tnc2)
 {
-    const int cy = DISPLAY_HEIGHT / 2;
+    char dest[12] = "", info[64] = "", source[12];
+    if (tnc2 == NULL)
+        tnc2 = "";
+    split_tnc2(tnc2, source, sizeof(source), info, sizeof(info));
+    const char* d = strchr(tnc2, '>');
+    if (d != NULL)
+        copy_to(dest, d + 1, sizeof(dest) - 1, ",:");
+
     const int half = 8;                 /* "TX" in the bold high font is 16 px */
+    const int cy = 13;
 
     splash_begin(false);
-    draw_centered(cy - 8, "TX", true, true);
-    for (int i = 0; i < 3; i++) {
-        int r = 6 + 4 * i;
-        draw_wave(DISPLAY_WIDTH / 2 - half - 4, cy, r, -1, 40);
-        draw_wave(DISPLAY_WIDTH / 2 + half + 4, cy, r, 1, 40);
+    if (DISPLAY_HEIGHT >= 60) {
+        disp_box(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT, false);
+        draw_centered(6, "TX", true, true);
+        for (int i = 0; i < 3; i++) {
+            int r = 4 + 4 * i;
+            draw_wave(DISPLAY_WIDTH / 2 - half - 5, cy, r, -1, 35);
+            draw_wave(DISPLAY_WIDTH / 2 + half + 5, cy, r, 1, 35);
+        }
+        disp_hLine(6, 24, DISPLAY_WIDTH - 12);
+        draw_centered_fit(27, dest[0] ? dest : "ON AIR", true, true,
+                          DISPLAY_WIDTH - 12);
+        if (info[0])
+            draw_centered_fit(45, info, false, false, DISPLAY_WIDTH - 12);
+    }
+    else {
+        draw_centered(cy - 8, "TX", true, true);
+        for (int i = 0; i < 3; i++) {
+            int r = 6 + 4 * i;
+            draw_wave(DISPLAY_WIDTH / 2 - half - 4, cy, r, -1, 40);
+            draw_wave(DISPLAY_WIDTH / 2 + half + 4, cy, r, 1, 40);
+        }
     }
     splash_end();
 }
@@ -339,10 +385,9 @@ static void splash_draw_rx(const char* tnc2, int rssi)
 /* Splash for a frame that has just been transmitted. */
 void splash_tx(const char* tnc2)
 {
-    (void)tnc2;
     if (!draw_mutex || msg_is_active())
         return;
-    splash_draw_tx();
+    splash_draw_tx(tnc2);
 }
 
 
