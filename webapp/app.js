@@ -232,8 +232,9 @@ function stopRxRefresh() {
 }
 
 function clock(t) {
-  if (!t) return '--:--:--';
-  return new Date(t * 1000).toTimeString().slice(0, 8);
+  if (!t) return '--';
+  const date = new Date(t * 1000);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : '--';
 }
 
 function distance(r) {
@@ -248,7 +249,7 @@ async function rxRows() {
   const rows = (data && data.stations) || [];
   if (!rows.length)
     return '<p class="hint">Nothing heard yet. Stations appear here as their packets arrive.</p>';
-  return '<table class="rx"><thead><tr><th>Time</th><th>Station</th><th>Distance</th><th>RSSI</th><th>Packets</th></tr></thead><tbody>' +
+  return '<table class="rx"><thead><tr><th>Date / time</th><th>Station</th><th>Distance</th><th>RSSI</th><th>Packets</th></tr></thead><tbody>' +
     rows.map(r =>
       '<tr><td class="nw">' + esc(clock(r.t)) + '</td>' +
       '<td class="nw">' + esc(r.call) + '</td>' +
@@ -262,7 +263,7 @@ async function viewRx(v, current = () => true) {
   const rows = await rxRows();
   if (!current()) return;
   v.innerHTML = '<h2>Heard stations</h2>' +
-    '<p class="hint">Last 50 stations, newest first. A station is updated in place when it is heard again.</p>' +
+    '<p class="hint">Last 50 stations, newest first. A station is updated in place when it is heard again. Dates and times are shown in your local timezone.</p>' +
     '<div id="rxbox" class="card">' + rows + '</div>';
   stopRxRefresh();
   let refreshing = false;

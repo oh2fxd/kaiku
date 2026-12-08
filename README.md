@@ -40,7 +40,9 @@ change only after the APRS device-identification maintainers allocate a TOCALL.
 Kaiku source, firmware releases, and OTA assets are published to
 [`oh2fxd/kaiku`](https://github.com/oh2fxd/kaiku). The Arctic Tracker repository
 is upstream lineage and remains read-only for this project: do not push Kaiku
-changes or releases there.
+changes or releases there. Release-level changes are listed in
+[CHANGELOG.md](CHANGELOG.md); the engineering notes behind them are in
+[doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md).
 
 ## Building and first start
 

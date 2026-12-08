@@ -28,11 +28,28 @@ async function main() {
     setTimeout() { return 1; }, clearTimeout() {},
     AT: { get: path => get(path) },
   };
-  vm.runInNewContext(source + '\nglobalThis.api = {viewStatus, select, distance};', context, { timeout: 1000 });
+  vm.runInNewContext(source + '\nglobalThis.api = {viewStatus, select, distance, clock, viewRx};', context, { timeout: 1000 });
   await context.api.viewStatus(element('view'));
   assert(!element('view').innerHTML.includes('<img'));
   assert(element('view').innerHTML.includes('&lt;img'));
   assert.equal(context.api.distance({ dist: malicious }), '&#8212;');
+
+  // Date and time must come from the same local instant, including near midnight.
+  const dates = ['2026-12-07T22:30:45Z', '2026-12-08T22:30:45Z'].map(t => new Date(t));
+  const stamps = dates.map(date => date.getTime() / 1000);
+  for (const [i, stamp] of stamps.entries())
+    assert.equal(context.api.clock(stamp), dates[i].toLocaleString());
+  assert.notEqual(context.api.clock(stamps[0]), context.api.clock(stamps[1]));
+  for (const stamp of [undefined, null, 0, 'invalid', Infinity])
+    assert.equal(context.api.clock(stamp), '--');
+  get = async () => ({ stations: stamps.map(t => ({
+    t, call: 'N0CALL', dist: 100, rssi: -70, count: 1
+  })) });
+  await context.api.viewRx(element('view'));
+  const heard = element('view').innerHTML;
+  assert(heard.includes('<th>Date / time</th>'));
+  assert(heard.includes('local timezone'));
+  for (const date of dates) assert(heard.includes(date.toLocaleString()));
 
   let resolveInfo, resolveAprs;
   get = path => new Promise(resolve => {
@@ -81,6 +98,6 @@ async function main() {
   rejectRequest = true;
   await assert.rejects(fallback.api.get('/api/info'), /network failure/);
   assert.equal(cleared, 2);
-  console.log('PASS browser: status escaping, distance injection, stale view, timeout and fallback cleanup');
+  console.log('PASS browser: Heard date/time, status escaping, distance injection, stale view, timeout and fallback cleanup');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

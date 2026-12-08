@@ -189,6 +189,17 @@ static void draw_centered(int y, const char* s, bool high, bool bold)
 }
 
 
+/* Text right-aligned to x_edge, in the font selected by the flags. */
+static void draw_right(int x_edge, int y, const char* s, bool high, bool bold)
+{
+    disp_setBoldFont(bold);
+    disp_setHighFont(high, false);
+    disp_writeText(x_edge - disp_textWidth(s), y, s);
+    disp_setHighFont(false, false);
+    disp_setBoldFont(false);
+}
+
+
 /* Take the display over for one of the two splash windows. */
 static void splash_begin(bool rx)
 {
@@ -266,8 +277,8 @@ static void split_tnc2(const char* tnc2, char* src, int srcsz, char* info, int i
 
 
 /*
- * RX splash: who was heard and where it is relative to us - callsign in the
- * middle, distance and compass direction below it. Nothing else.
+ * RX splash: a framed "heard" panel - the RX tag over a rule, the callsign,
+ * then distance/direction and the signal level.
  */
 static void splash_draw_rx(const char* tnc2, int rssi)
 {
@@ -299,13 +310,27 @@ static void splash_draw_rx(const char* tnc2, int rssi)
         snprintf(below, sizeof(below), "%s %s", dstr, bearing_name(brg));
     }
 
-    /* Callsign in the middle; the position line under it when there is one. */
-    if (below[0]) {
-        draw_centered(18, src, true, true);
-        draw_centered(38, below, true, false);
+    if (DISPLAY_HEIGHT >= 60) {
+        /* Framed panel: RX tag over a rule, the station, where it is and how
+         * strong it was. */
+        disp_box(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT, false);
+        draw_centered(6, "RX", true, true);
+        disp_hLine(6, 24, DISPLAY_WIDTH - 12);
+        draw_centered(27, src, true, true);
+        if (below[0])
+            draw_centered(45, below, false, false);
+        if (rssi != 0) {
+            char level[12];
+            snprintf(level, sizeof(level), "%ddBm", rssi);
+            draw_right(DISPLAY_WIDTH - 6, 54, level, false, false);
+        }
     }
-    else
-        draw_centered(24, src, true, true);
+    else {
+        draw_centered(0, "RX", false, true);
+        draw_centered(11, src, true, true);
+        if (below[0])
+            draw_centered(29, below, false, false);
+    }
 
     splash_end();
 }

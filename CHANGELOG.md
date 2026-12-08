@@ -1,0 +1,67 @@
+# Changelog
+
+Notable changes to **Kaiku**, this fork's build of the Arctic Tracker firmware
+for the LilyGo T-TWR Plus 2.1 (ESP32-S3). Versions match the firmware version
+shown by the `version` command and the boot banner. Detailed engineering notes
+on each deviation from upstream live in [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md).
+
+## Unreleased
+
+### Added
+
+- **Heard panel on the display**: a framed RX screen with the `RX` tag, the
+  station callsign, distance and compass direction, and the RSSI of the frame.
+- **Date and time in the web UI Heard tab**, in the browser's local timezone.
+- **BLE KISS** transport with authenticated, encrypted pairing, a USB-displayed
+  passkey and no saved bonds.
+- **Durable track uploads and station list**: batches are acknowledged only
+  after a successful HTTP response, and a failed save keeps the previous list.
+- **Journaled companion (web UI) updates** with a verified backup and
+  automatic rollback, including recovery after a reset mid-update.
+
+### Changed
+
+- **FatFs uses code page CP437 instead of the dynamic code-page build.** This
+  frees about 490 KiB of application space in the unchanged partition layout
+  (roughly 24 % free instead of 1 %). UTF-8 long file names are unaffected.
+- **Frame buffers are immutable once published**, so a concurrent reader can no
+  longer corrupt a frame; frame assembly refuses to truncate silently.
+- **AX.25 decoding accepts control-only frames** (15 bytes, no PID) as raw KISS
+  clients send them, and treats both P/F bit variants of UI as UI.
+- **TCP reads wait outside the socket lock** and carry a descriptor generation,
+  so a quiet reader cannot stall writes and a stale session cannot read a
+  reused descriptor.
+- **Writable storage is formatted automatically only when the whole partition
+  is erased**; a mount failure on existing data never erases it.
+- **Console falls back to dumb mode correctly** when the terminal does not
+  answer the escape-sequence probe, so basic serial clients can use the shell.
+
+### Fixed
+
+- iGate connection lifecycle no longer reconnects per filter change or leaves a
+  second session behind.
+- Web UI requests have a bounded timeout with an `AbortController` fallback and
+  no leaked timer on older browsers.
+- HTTP track uploads treat a transport error and a non-2xx response as failure.
+
+## v4.20
+
+- Avoid ESP32-S3 AES DMA allocation failures during OTA.
+
+## v4.19
+
+- Add BLE KISS support and publish OTA assets.
+
+## v4.18
+
+- Resolve matching GitHub OTA assets by default.
+
+## v4.17
+
+- Harden device setup, OTA and profile switching.
+
+## v4.6 and earlier
+
+- Fork of [ArcticTracker-ESP32](https://github.com/Hamlabs/ArcticTracker-ESP32)
+  (upstream `v4.2`); see [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md) for the
+  local changes made before this file existed.
