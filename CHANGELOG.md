@@ -9,9 +9,9 @@ on each deviation from upstream live in [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.m
 
 ### Added
 
-- **Framed TX and RX panels on the display**: the `TX` tag with outgoing waves,
-  the destination and the start of the payload; and the `RX` tag with the
-  station callsign, distance, compass direction and the frame's RSSI.
+- **Framed TX and RX panels on the display**: the `TX` tag with outgoing waves
+  in a frame; and the `RX` tag with the station callsign, distance, compass
+  direction and the frame's RSSI.
 - **Date and time in the web UI Heard tab**, in the browser's local timezone.
 - **BLE KISS** transport with authenticated, encrypted pairing, a USB-displayed
   passkey and no saved bonds.
