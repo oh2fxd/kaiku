@@ -106,7 +106,11 @@
  bool splash_active(void);
  int  rxhist_get(rx_rec_t* out, int max);
 
- void status_init();
  void status_show(void);
  void status_next(void);
  void status_prev(void);
+
+ /* Serializes complete display updates across status, menu, splash and message tasks. */
+ void gui_display_lock(void);
+ void gui_display_unlock(void);
+ void gui_display_lock_init(void);

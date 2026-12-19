@@ -29,8 +29,11 @@ function applyRole(next) {
   document.title = 'Kaiku ' + role;
   const b = document.querySelector('header .brand');
   if (b) b.textContent = 'Kaiku ' + role;
-  document.querySelectorAll('#roles button').forEach(btn =>
-    btn.classList.toggle('on', btn.dataset.role === role));
+  document.querySelectorAll('#roles button').forEach(btn => {
+    const active = btn.dataset.role === role;
+    btn.classList.toggle('on', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
   /* Only the active profile's settings tab exists; the other one is not
    * reachable from the web UI at all. The only way to change profile is the
    * switch in the header or the menu on the handheld. */
@@ -141,7 +144,10 @@ function fieldHTML(f, data) {
   if (f.type === 'pass') { type = 'password'; }
   const hint = f.hint ? '<em>' + esc(f.hint) + '</em>' : '';
   return '<label class="f"><span>' + esc(f.label) + '</span><input id="' + f.id + '" type="' + type + '"' +
-    step + ' value="' + esc(v) + '"' + (f.extra ? ' ' + f.extra : '') + '>' + hint + '</label>';
+    step + (f.min !== undefined ? ' min="' + f.min + '"' : '') +
+    (f.max !== undefined ? ' max="' + f.max + '"' : '') +
+    (type === 'number' ? ' required' : '') + ' value="' + esc(v) + '"' +
+    (f.extra ? ' ' + f.extra : '') + '>' + hint + '</label>';
 }
 
 function formHTML(desc, data) {
@@ -173,6 +179,8 @@ async function withSave(desc, data, path, view, after) {
     const btn = $('save');
     btn.disabled = true;
     try {
+      const forms = Array.from($('view').querySelectorAll('form'));
+      if (!forms.every(formEl => formEl.reportValidity())) return;
       const form = formRead(desc, data);
       await AT.put(path, form);
       if (after) after(form);
@@ -264,7 +272,7 @@ async function viewRx(v, current = () => true) {
   if (!current()) return;
   v.innerHTML = '<h2>Heard stations</h2>' +
     '<p class="hint">Last 50 stations, newest first. A station is updated in place when it is heard again. Dates and times are shown in your local timezone.</p>' +
-    '<div id="rxbox" class="card">' + rows + '</div>';
+    '<div id="rxbox" class="card rx-scroll">' + rows + '</div>';
   stopRxRefresh();
   let refreshing = false;
   rxTimer = setInterval(async () => {
@@ -302,8 +310,8 @@ function symbolFields(current) {
 }
 
 const POS_FIELDS = [
-  { id: 'poslat', label: 'Latitude', type: 'coord' },
-  { id: 'poslon', label: 'Longitude', type: 'coord' }
+  { id: 'poslat', label: 'Latitude', type: 'coord', min: -90, max: 90 },
+  { id: 'poslon', label: 'Longitude', type: 'coord', min: -180, max: 180 }
 ];
 
 const APRS_FIELDS = [
@@ -311,11 +319,11 @@ const APRS_FIELDS = [
   { id: 'symbol', label: 'Station symbol', type: 'sel', opts: SYMBOLS },
   { id: 'path', label: 'Path', extra: 'maxlength="60" autocapitalize="characters"' },
   { id: 'comment', label: 'Status comment', extra: 'maxlength="39"' },
-  { id: 'txfreq', label: 'TX frequency (MHz)', type: 'mhz' },
+  { id: 'txfreq', label: 'TX frequency (MHz)', type: 'mhz', min: 144, max: 146 },
   { id: 'txlow', label: 'Low TX power (0.5 W; off = 2 W)', type: 'bool' },
-  { id: 'maxpause', label: 'Max pause (s)', type: 'num' },
-  { id: 'minpause', label: 'Min pause (s)', type: 'num' },
-  { id: 'mindist', label: 'Min distance (m)', type: 'num' },
+  { id: 'maxpause', label: 'Max pause (s)', type: 'num', min: 0, max: 3600 },
+  { id: 'minpause', label: 'Min pause (s)', type: 'num', min: 0, max: 250 },
+  { id: 'mindist', label: 'Min distance (m)', type: 'num', min: 0, max: 250 },
   { id: 'compress', label: 'Compressed position', type: 'bool' }
 ];
 
@@ -397,11 +405,11 @@ async function viewAprs(v, current = () => true) {
 const IGATE_FIELDS = [
   { id: 'igtrackOn', label: 'Gate own reports', type: 'bool' },
   { id: 'server', label: 'Server', extra: 'autocapitalize="none"' },
-  { id: 'port', label: 'Port', type: 'num' },
+  { id: 'port', label: 'Port', type: 'num', min: 1, max: 65535 },
   { id: 'user', label: 'APRS-IS user', extra: 'autocapitalize="characters"' },
-  { id: 'passcode', label: 'Passcode', type: 'num' },
+  { id: 'passcode', label: 'Passcode', type: 'num', min: 0, max: 65535 },
   { id: 'filter', label: 'Filter', extra: 'autocapitalize="none"' },
-  { id: 'igateBeacon', label: 'Own position to APRS-IS (min, 0 = off)', type: 'num' }
+  { id: 'igateBeacon', label: 'Own position to APRS-IS (min, 0 = off)', type: 'num', min: 0, max: 1440 }
 ];
 
 /* APRS-IS passcode: the standard hash of the base callsign (no SSID),
@@ -453,6 +461,8 @@ async function viewIgate(v, current = () => true) {
     const btn = $('save');
     btn.disabled = true;
     try {
+      const forms = Array.from($('view').querySelectorAll('form'));
+      if (!forms.every(formEl => formEl.reportValidity())) return;
       /* PUT /api/digi rewrites every field it is given, so start from the
        * values just read and override only the ones on the form. */
       const form = formRead(IGATE_FIELDS, cur);
@@ -462,9 +472,16 @@ async function viewIgate(v, current = () => true) {
       const identity = id.mycall !== a.mycall || id.symbol !== a.symbol;
       const moved = pos.poslat !== (Number(a.poslat) || 0) ||
                     pos.poslon !== (Number(a.poslon) || 0);
-      if (identity || moved)
-        await AT.put('/api/aprs',
-          Object.assign({}, a, pos, { mycall: id.mycall, symbol: id.symbol }));
+      if (identity || moved) {
+        try {
+          await AT.put('/api/aprs',
+            Object.assign({}, a, pos, { mycall: id.mycall, symbol: id.symbol }));
+        } catch (e) {
+          toast('iGate settings saved; station identity or position was not saved: ' +
+            ((e && e.message) || 'request failed'), true);
+          return;
+        }
+      }
       toast('Saved');
       if (identity) {
         a.mycall = id.mycall;
@@ -516,6 +533,10 @@ async function select(name) {
   tab = name;
   stopRxRefresh();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  document.querySelectorAll('#nav button').forEach(b => {
+    if (b.dataset.tab === name) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
   const v = $('view');
   v.innerHTML = '<p class="hint">Loading\u2026</p>';
   try {

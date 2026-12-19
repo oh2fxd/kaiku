@@ -368,7 +368,6 @@ static void button_init() {
     disp_backlight();
     gui_welcome();          /* boot splash, replaced by the status screen
                                once batt_init() has run (see main.c) */
-    status_init(); 
     menu_init();
  }
  

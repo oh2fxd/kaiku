@@ -7,8 +7,13 @@ on each deviation from upstream live in [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.m
 
 ## Unreleased
 
+## v4.21
+
 ### Added
 
+- **Safer, more accessible web settings**: browser-side numeric constraints,
+  selected-state announcements, visible keyboard focus and a horizontally
+  scrollable Heard table on narrow screens.
 - **Framed TX and RX panels on the display**: the `TX` tag with outgoing waves
   in a frame; and the `RX` tag with the station callsign, distance, compass
   direction and the frame's RSSI.
@@ -22,6 +27,8 @@ on each deviation from upstream live in [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.m
 
 ### Changed
 
+- **OLED drawing is serialized across UI tasks**, preventing status, menu,
+  message and packet panels from corrupting one another mid-frame.
 - **FatFs uses code page CP437 instead of the dynamic code-page build.** This
   frees about 490 KiB of application space in the unchanged partition layout
   (roughly 24 % free instead of 1 %). UTF-8 long file names are unaffected.
@@ -39,6 +46,9 @@ on each deviation from upstream live in [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.m
 
 ### Fixed
 
+- OLED message rendering now handles allocation failure safely.
+- The web UI identifies a failed second-stage iGate save after the first stage
+  succeeded, so the resulting partial update is clear.
 - iGate connection lifecycle no longer reconnects per filter change or leaves a
   second session behind.
 - Web UI requests have a bounded timeout with an `AbortController` fallback and

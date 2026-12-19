@@ -93,6 +93,7 @@ static bool menu_active;
 
 static void menu_show(int st, int sel) 
 {     
+    gui_display_lock();
     disp_clear();
     disp_frame(MAX_VISIBLE*12); 
     disp_box(4, sel*11+4, 97+14, 12, true);
@@ -118,6 +119,7 @@ static void menu_show(int st, int sel)
             disp_writeText(113 - disp_textWidth(state), ypos, state);
     }
     disp_flush();
+    gui_display_unlock();
 }
 
 
@@ -176,7 +178,6 @@ void menu_select()
 void menu_end()
 {
     menu_active = false; 
-    disp_clear();
     status_show();
 }
 
@@ -239,6 +240,7 @@ extern bool _popup;
 static void firmware_popup(const char *title, const char *detail)
 {
     _popup = true;
+    gui_display_lock();
     disp_clear();
     disp_frame(60);
     disp_setBoldFont(true);
@@ -249,6 +251,7 @@ static void firmware_popup(const char *title, const char *detail)
     disp_setHighFont(false, false);
     disp_setBoldFont(false);
     disp_flush();
+    gui_display_unlock();
 }
 
 void gui_fwupgrade()
@@ -275,6 +278,7 @@ void gui_fwcheck_result(bool current)
 
 void gui_welcome() 
 {
+  gui_display_lock();
   disp_clear();
   bool isigate = GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON);
   const char* role = isigate ? "iGate" : "Tracker";
@@ -306,6 +310,7 @@ void gui_welcome()
     disp_writeText(10, 90, "(C) 2026 by LA7ECA");
 #endif
   disp_flush();
+  gui_display_unlock();
 }
 
 
@@ -372,7 +377,9 @@ static void mhandle_restart(void* x) {
 }
     
 static void mhandle_shutdown(void* x) {
+    gui_display_lock();
     disp_clear(); 
     disp_flush();
+    gui_display_unlock();
     systemShutdown(); 
 }

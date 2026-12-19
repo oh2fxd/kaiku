@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
+#include "esp_log.h"
 #include "system.h"
 #include "defines.h"
 #include "config.h"
@@ -82,13 +83,16 @@ static void msg_heading(char* from) {
 
 void msg_show(char* from, char* msg) 
 {     
+    char** lines = split_string(msg, LINEWIDTH);
+    if (lines == NULL) {
+        ESP_LOGE("gui_message", "Unable to allocate message display lines");
+        return;
+    }
     msg_active = true;
+    gui_display_lock();
     disp_clear();
     msg_heading(from);
-    char item[LINEWIDTH+1];
     int line=0;
-    
-    char** lines = split_string(msg, LINEWIDTH);
     int yoffset = (lines[4] == NULL ? 7 : 4);
     
     while (lines[line++] != NULL && line<=MAX_VISIBLE)
@@ -96,6 +100,7 @@ void msg_show(char* from, char* msg)
     free_split_string(lines);
     
     disp_flush();    
+    gui_display_unlock();
     beeps("-- ...");
     sleepMs(1500);
 }

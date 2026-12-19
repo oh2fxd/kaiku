@@ -77,7 +77,11 @@
 #define S1_BOT   LINE5
 #endif
 
-mutex_t gui_mutex;
+static mutex_t display_mutex;
+
+void gui_display_lock_init(void) { display_mutex = mutex_create(); }
+void gui_display_lock(void) { if (display_mutex) mutex_lock(display_mutex); }
+void gui_display_unlock(void) { if (display_mutex) mutex_unlock(display_mutex); }
 
 static int current = 0;
 static char buf[30];
@@ -96,17 +100,12 @@ static void status_screen9(void);
 
 static void showLevel(int line, int level);
 
-void status_init() {
-    gui_mutex = xSemaphoreCreateMutex();
-}
-
-
 /****************************************************************
  * Show current status screen 
  ****************************************************************/
 
 void status_show() {
-    mutex_lock(gui_mutex);  
+    gui_display_lock();
     gui_setPause(1000); 
     switch (current) {
         case 0:  status_screen1(); 
@@ -128,7 +127,7 @@ void status_show() {
         case 8:  status_screen9(); 
                  break;  
     }
-    mutex_unlock(gui_mutex);
+    gui_display_unlock();
 }
 
 

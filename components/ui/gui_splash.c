@@ -127,7 +127,6 @@ static int bearing_deg(double lat1, double lon1, double lat2, double lon2)
 /* ------------------------------------------------------------------ */
 
 static volatile int64_t splash_until = 0;
-static mutex_t draw_mutex;
 static volatile bool was_asleep = false;
 
 
@@ -213,7 +212,7 @@ static void splash_begin(bool rx)
     }
     splash_until = esp_timer_get_time() +
         (int64_t)(rx ? SPLASH_RX_MS : SPLASH_TX_MS) * 1000;
-    mutex_lock(draw_mutex);
+    gui_display_lock();
     disp_clear();
 }
 
@@ -221,7 +220,7 @@ static void splash_begin(bool rx)
 static void splash_end(void)
 {
     disp_flush();
-    mutex_unlock(draw_mutex);
+    gui_display_unlock();
 }
 
 
@@ -345,7 +344,7 @@ static void splash_draw_rx(const char* tnc2, int rssi)
 void splash_tx(const char* tnc2)
 {
     (void)tnc2;
-    if (!draw_mutex || msg_is_active())
+    if (msg_is_active())
         return;
     splash_draw_tx();
 }
@@ -398,7 +397,7 @@ static void splash_rx_task(void* arg)
 void splash_init(void)
 {
     hist_mutex = mutex_create();
-    draw_mutex = mutex_create();
+    gui_display_lock_init();
     fbq_init(&rxq, HDLC_DECODER_QUEUE_SIZE);
     APRS_SUBSCRIBE_RX(&rxq);
     xTaskCreate(&splash_rx_task, "RX splash",
