@@ -1,8 +1,7 @@
-/* Kaiku REST client. The API key lives in memory for the current page. */
+/* Kaiku REST client. API requests do not require a sign-in. */
 'use strict';
 
 const AT = {
-  key: '',
   async request(method, path, body, timeoutMs = 20000) {
     let timer;
     let signal;
@@ -17,10 +16,9 @@ const AT = {
       const opt = {
         method,
         cache: 'no-store',
-        headers: { Authorization: 'Bearer ' + this.key },
+        headers: {},
         signal
       };
-      if (!this.key) delete opt.headers.Authorization;
       if (body !== undefined) {
         opt.headers['Content-Type'] = 'application/json';
         opt.body = JSON.stringify(body);
@@ -35,12 +33,6 @@ const AT = {
         const msg = (data && data.error) || (typeof data === 'string' && data) || ('HTTP ' + r.status);
         const err = new Error(msg);
         err.status = r.status;
-        if (r.status === 401) {
-          this.key = '';
-          err.auth = true;
-          const login = document.getElementById('login');
-          if (!login.open) login.showModal();
-        }
         throw err;
       }
       return data;

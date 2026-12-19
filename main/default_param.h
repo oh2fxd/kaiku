@@ -22,7 +22,6 @@
 #define DFL_SOFTAP_PASSWD  "123456789"
 #define DFL_SOFTAP_IP      "192.168.0.1"
 #define DFL_API_KEY        "123456789"
-#define DFL_API_ORIGINS    ".*"
  
 #define DFL_NETMON_PORT     23
 #define DFL_LOGMON_PORT   9073

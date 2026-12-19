@@ -363,7 +363,6 @@ static int _param_apikey(int argc, char **argv)
     puts("OK");
     return 0;
 }
-CMD_STR_SETTING   (_param_apiorig,    "API.ORIGINS",  64,  DFL_API_ORIGINS, NULL);
 CMD_STR_SETTING   (_param_ap_auth,    "SOFTAP.AUTH",  64,  DFL_SOFTAP_PASSWD, NULL);
 CMD_STR_SETTING   (_param_ap_ip,      "SOFTAP.IP",    17,  DFL_SOFTAP_IP, REGEX_IPADDR);
 CMD_STR_SETTING   (_param_certurl,    "CERT.URL",     64,  "", NULL);
@@ -396,7 +395,6 @@ void register_wifi()
     ADD_CMD("softap-ip",     &_param_ap_ip,       "WIFI_SoftAP IP address", "[<ip>]");
     ADD_CMD("softap-sta",    &do_apSta,           "WIFI SoftAP Connected stations", NULL);
     ADD_CMD("api-key",       &_param_apikey,      "REST API Key", "[<key>]");    
-    ADD_CMD("api-origins",   &_param_apiorig,     "Allowed origins for REST API webclients", "[<regex>]");
     ADD_CMD("fw-url",        &_param_fwurl,       "URL for firmware update", "<url>");
     ADD_CMD("fw-webapp-url", &_param_fwwebappurl, "URL for webapp update (OTA)", "<url>");
     ADD_CMD("fw-cert",       &_param_fwcert,      "Certificate for firmware update", "");

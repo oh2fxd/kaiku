@@ -13,7 +13,7 @@ let viewGeneration = 0;
 
 /* ------------------------------------------------------------------ */
 /* role: the same firmware serves as iGate or tracker                  */
-/* The role only arrives with /api/digi (behind auth), so the last     */
+/* The role arrives with /api/digi, so the last known value is cached  */
 /* known value is cached and applied before the first request.         */
 /* ------------------------------------------------------------------ */
 
@@ -70,7 +70,7 @@ async function syncRole() {
     if (tab === 'aprs' || tab === 'igate')
       await select(next === 'iGate' ? 'igate' : 'aprs');
   } catch (e) {
-    /* keep the cached role; a failure here is a request/auth error only */
+    /* keep the cached role if the request fails */
   }
 }
 
@@ -207,10 +207,8 @@ async function installUpdate(version, current) {
       status.textContent = String(result || 'The update request completed.');
     }
   } catch (e) {
-    status.textContent = e && e.auth
-      ? 'Sign in again with the device API key, then retry the update.'
-      : 'The update could not be confirmed: ' + ((e && e.message) || 'request failed') +
-        '. If the tracker is rebooting, wait a minute and reload this page.';
+    status.textContent = 'The update could not be confirmed: ' + ((e && e.message) || 'request failed') +
+      '. If the tracker is rebooting, wait a minute and reload this page.';
   } finally {
     if (current() && !rebooting) {
       check.disabled = false;
@@ -655,7 +653,6 @@ async function select(name) {
     else await viewWifi(v, current);
   } catch (e) {
     if (!current()) return;
-    if (e && e.auth) { v.innerHTML = ''; fail(e); return; }
     v.innerHTML = '<p class="err">' + esc(e.message) + '</p>';
   }
 }
@@ -674,29 +671,9 @@ document.querySelectorAll('#roles button').forEach(b => {
   b.onclick = () => setRole(b.dataset.role);
 });
 
-const login = $('login');
-login.addEventListener('cancel', event => event.preventDefault());
-$('login-form').onsubmit = async event => {
-  event.preventDefault();
-  const button = event.submitter;
-  button.disabled = true;
-  $('login-error').textContent = '';
-  AT.key = $('login-key').value;
-  $('login-key').value = '';
-  try {
-    await AT.get('/api/info');
-    login.close();
-    await syncRole();
-    await select(tab);
-  } catch (e) {
-    AT.key = '';
-    $('login-error').textContent = e.auth ? 'The API key was rejected.' : e.message;
-    $('login-key').focus();
-  } finally {
-    button.disabled = false;
-  }
-};
-
-login.showModal();
-/* Follow profile changes made on the handheld while signed in. */
-setInterval(() => { if (!switching && AT.key && !login.open) syncRole(); }, 15000);
+/* Load directly and follow profile changes made on the handheld. */
+(async () => {
+  await syncRole();
+  await select('status');
+})();
+setInterval(() => { if (!switching) syncRole(); }, 15000);

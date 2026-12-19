@@ -18,7 +18,6 @@
 
 #include "defines.h"
 #include <string.h>
-#include <strings.h>
 #include <stdio.h>
 #include <fcntl.h>
 #include "esp_http_server.h"
@@ -36,10 +35,8 @@
 #include "networking.h"
 #include "config.h"
 #include "restapi.h"
-#include "trex.h"
 #include "esp_crt_bundle.h"
 #include "cert.h"
-#include "mbedtls/constant_time.h"
 
 
 #define SCRATCH_BUFSIZE (10240)
@@ -70,7 +67,9 @@ static char* get_origin(httpd_req_t *req);
 
 
 void rest_cors_enable(httpd_req_t *req) {
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", get_origin(req));   
+    char *origin = get_origin(req);
+    if (origin && origin[0])
+        httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", origin);
     httpd_resp_set_hdr(req, "Vary", "Origin");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Credentials", "true");
@@ -99,12 +98,14 @@ static void free_sess_ctx(void *ctx) {
 
 
 /*******************************************************************************************
- * Return origin in request, IF it matches API.ORIGINS regular expression
+ * Return the request origin only when it matches this server's origin.
+ * Kaiku's REST API is unauthenticated, so do not enable cross-origin reads.
  *******************************************************************************************/
 
 static char* get_origin(httpd_req_t *req) {
-    char filter[64];
     char origin[64];
+    char host[64];
+    char expected[80];
 
     if (req->sess_ctx == NULL) {
         req->sess_ctx = malloc(sizeof(rest_sess_context_t));
@@ -117,24 +118,19 @@ static char* get_origin(httpd_req_t *req) {
     char* buf =  ((rest_sess_context_t*) req->sess_ctx)->orig; 
     buf[0]=0;
     
-    /* Get regular expression */
-    get_str_param("API.ORIGINS", filter, 64, ".*");
-    TRex *rex = trex_compile(filter);
-    if (rex==NULL)
+    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK ||
+        httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK)
         return buf;
-    
-    /* Get origin header */
-    if (httpd_req_get_hdr_value_str(req, "Origin", origin, 64) != ESP_OK) {
-        trex_free(rex);
-        return buf;
-    }
-    /* Check it and return it if it matches */
-    if (trex_match(rex, origin)) {
+
+#if defined WEBSERVER_HTTPS
+    snprintf(expected, sizeof(expected), "https://%s", host);
+#else
+    snprintf(expected, sizeof(expected), "http://%s", host);
+#endif
+    if (strcmp(origin, expected) == 0) {
         strncpy(buf, origin, 63);
         buf[63] = '\0';
     }
-    
-    trex_free(rex);
     return buf;
 }
 
@@ -309,22 +305,10 @@ bool rest_valid_api_key(const char *key)
 
 esp_err_t rest_AUTH(httpd_req_t *req)
 {
-    char key[REST_API_KEY_MAX_LEN + 2] = {0};
-    char header[sizeof(BEARER_PREFIX) + REST_API_KEY_MAX_LEN];
-    const size_t prefix_length = sizeof(BEARER_PREFIX) - 1;
-
+    /* The browser UI is intended to work without a sign-in prompt. The API
+     * therefore has no request authentication; keep it on a trusted LAN. */
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    get_str_param("API.KEY", key, sizeof(key), NULL);
-    if (rest_valid_api_key(key) &&
-        httpd_req_get_hdr_value_str(req, "Authorization", header, sizeof(header)) == ESP_OK &&
-        strncasecmp(header, BEARER_PREFIX, prefix_length) == 0 &&
-        strlen(header + prefix_length) == strlen(key) &&
-        mbedtls_ct_memcmp(header + prefix_length, key, strlen(key)) == 0)
-        return ESP_OK;
-
-    httpd_resp_set_hdr(req, "WWW-Authenticate", "Bearer realm=\"Kaiku\"");
-    httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "A valid Kaiku API key is required");
-    return ESP_FAIL;
+    return ESP_OK;
 }
 
 

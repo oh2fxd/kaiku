@@ -41,7 +41,6 @@ ap-auth      WIFI SoftAP password
 ap-ip        WIFI_SoftAP IP address
 ap-sta       WIFI SoftAP Connected stations
 api-key      REST API Key
-api-origins  Allowed origins for REST API webclients
 fw-url       URL for firmware update
 fw-cert      Certificate for firmware update
 connect      Connect to internet server

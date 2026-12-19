@@ -5,6 +5,20 @@ for the LilyGo T-TWR Plus 2.1 (ESP32-S3). Versions match the firmware version
 shown by the `version` command and the boot banner. Detailed engineering notes
 on each deviation from upstream live in [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md).
 
+## v4.23
+
+### Added
+
+- **Browser OTA update**: check the latest GitHub release and install the
+  matching firmware and web UI from the Status page.
+
+### Changed
+
+- **Browser access no longer asks for an API key.** The REST API now accepts
+  unauthenticated requests; use Kaiku only on a trusted network. Cross-origin
+  browser access is restricted to the device's own origin, and the configurable
+  origin allowlist was removed.
+
 ## v4.22
 
 ### Added

@@ -77,13 +77,14 @@ the iGate is off, WiFi is off and there is no APRS-IS login. The tracker
 profile is the one thing that is on by default, so a fresh device beacons as
 soon as it has a GNSS fix - set `tracker off` first if you only want an iGate.
 
-After first boot, set an API key in the serial shell. Then open
-`https://<device>/` and sign in with that key. The web UI saves changes
-when you press Save. You can also configure the device in the serial shell. The console only starts when a
+After first boot, open `https://<device>/`; the web UI no longer asks for an
+API key. The REST API accepts requests without authentication, so use the
+device only on a trusted network. The web UI saves changes when you press
+Save. You can also configure the device in the serial shell. The console only starts when a
 host is attached before power-up; commands end with CR:
 
 ```sh
-api-key <your-key>        # 9–127 printable non-space ASCII characters
+api-key <your-key>        # optional legacy key for encrypted device data
 mycall N0CALL-9          # callsign and SSID
 symbol />                # station symbol (or pick one in the web UI)
 pos 60.1700 25.0000      # static position, used by the iGate profile
@@ -155,7 +156,8 @@ Many features are fairly complete now. The following features are implemented:
 * Command shell running on a serial port (USB). This allows settings of various parameters, using persistent storage (flash).
 * Internetworking using WIFI. Automatically connect to access points available. User can set up 
   an ordered list of APs to try. It can also function as its own access point.
-* Webserver/REST API for web-apps. Secured using TLS and an API key.
+* Webserver/REST API for web apps over TLS. REST requests are unauthenticated
+  and should be used only on a trusted network.
 * Automatic generation of certificate (self-signed and CSR). 
 * OLED display, status screens and a rotary-encoder menu that switches between
   the iGate and tracker profiles. Use the knob and its push button to operate.
@@ -262,15 +264,19 @@ OTA and webapp flashes. It refreshes every 5 seconds, and the data comes from
 the last received frames.
 
 ## REST API and security
-The HTTPS REST API lets clients read device status and update settings. Clients send the configured API key in the `Authorization: Bearer <key>` header.
+The HTTPS REST API lets clients read device status and update settings without
+an API-key sign-in. Any client that can reach the tracker can use those
+endpoints, including settings and OTA. Keep the tracker on a trusted network.
+Cross-origin browser access is restricted to the device's own origin.
 
 The [web-client source code is here](https://github.com/Hamlabs/ArcticTracker-Webapp): It is contained in the tracker itself to allow configuration using the softAP mode. A smartphone app is under way. 
 
-This tree ships its own small web app in `webapp/` instead of that one. It is plain HTML, CSS and Javascript with no framework and no build step (about 20 kB), it deliberately leaves out the OTA and track-log settings (those remain in the shell), it covers Status, Heard, Tracker, iGate and WiFi, and `idf.py build` packs it into the *webapp* partition, so `idf.py flash` updates firmware and UI together. API clients need the device’s configured API key.
+This tree ships its own small web app in `webapp/` instead of that one. It is plain HTML, CSS and JavaScript with no framework and no build step, covers Status, Heard, Tracker, iGate and WiFi, and `idf.py build` packs it into the *webapp* partition so firmware and UI update together. Its Status page checks GitHub and can install a compatible release.
 
 The profile is a switch in the page header, not a dropdown buried in a form: `Tracker` or `iGate`, with the inactive one greyed out and its settings tab not shown at all — the only way to reach the other profile's settings is to switch profiles, from the header or from the panel menu, and the page follows a change made on the handheld. Pressing the inactive side selects that profile on the box — the change is applied at once, without a reboot — and opens its tab. Each profile keeps its own callsign and station symbol (`TRACKER.CALL`, `TRACKER.SYMBOL`, `IGATE.CALL`, `IGATE.SYMBOL` in the parameter store), so a box that gates as `OH2FXD-10` and tracks as `OH2FXD-9` moves between the two without either identity leaking into the other. A profile that has never been given its own pair inherits `MYCALL`/`SYMBOL` until it is set.
 
-Set a unique API key with `api-key <your-key>` in the USB console before using the web UI. Use 12 or more characters for new keys. The API remains locked on devices with no configured key. Running `api-key` without an argument reports whether a key is configured.
+The legacy `api-key` setting remains available for encrypted device data, but
+it no longer authorizes REST requests or gates browser access.
 
 For a USB update, flash the firmware and its matching web UI image together. The standard flash command preserves NVS settings, including the selected Tracker or iGate profile and any saved credentials. Wi-Fi passwords are write-only. Leave a password blank to keep it for an existing SSID. For saved networks, an API client can send JSON `null` in the password field to clear it.
 
@@ -352,23 +358,22 @@ After boot, verify the HTTPS API on the LAN. Confirm `/api/info` reports the
 expected version and LilyGo T-TWR Plus 2.1 board, `/api/digi` reports the
 expected tracker or iGate role, and the iGate `/api/rx` history shows a fresh
 packet from the tracker. The device uses a self-signed TLS certificate and
-requires the configured API key for these endpoints. First verify the device
-IP/MAC pairing on your LAN. The following GET requests use `--insecure` because
-the device certificate is self-signed; use them only after checking that MAC
-pairing, and never put the API key directly in the command line:
+these endpoints do not require an API key. First verify the device IP/MAC
+pairing on your LAN. The following GET requests use `--insecure` because the
+device certificate is self-signed; use them only after checking that MAC
+pairing:
 
 ```sh
 read -rp 'Tracker IP: ' KAIKU_TRACKER_IP
 read -rp 'iGate IP: ' KAIKU_IGATE_IP
-read -rsp 'Kaiku API key: ' KAIKU_API_KEY; echo
 ip -4 neigh show to "$KAIKU_TRACKER_IP"
 ip -4 neigh show to "$KAIKU_IGATE_IP"
 for KAIKU_DEVICE_IP in "$KAIKU_TRACKER_IP" "$KAIKU_IGATE_IP"; do
-  curl --silent --show-error --insecure -H "Authorization: Bearer $KAIKU_API_KEY" "https://$KAIKU_DEVICE_IP/api/info"
-  curl --silent --show-error --insecure -H "Authorization: Bearer $KAIKU_API_KEY" "https://$KAIKU_DEVICE_IP/api/digi"
+  curl --silent --show-error --insecure "https://$KAIKU_DEVICE_IP/api/info"
+  curl --silent --show-error --insecure "https://$KAIKU_DEVICE_IP/api/digi"
 done
-curl --silent --show-error --insecure -H "Authorization: Bearer $KAIKU_API_KEY" "https://$KAIKU_IGATE_IP/api/rx"
-unset KAIKU_API_KEY KAIKU_TRACKER_IP KAIKU_IGATE_IP KAIKU_DEVICE_IP
+curl --silent --show-error --insecure "https://$KAIKU_IGATE_IP/api/rx"
+unset KAIKU_TRACKER_IP KAIKU_IGATE_IP KAIKU_DEVICE_IP
 ```
 
 `/api/rx` includes precise station coordinates, so inspect its output locally
@@ -410,7 +415,7 @@ the board. `help` lists every command; the ones used most are:
 | `igate-beacon <min>` | upload the iGate's own position to APRS-IS every N minutes, 0 = off |
 | `squelch 0` | software squelch - required for AFSK reception on the SA868 |
 | `ap <slot> <ssid> <pass>` | store a WiFi network, then `wifi on` |
-| `api-key <key>` | key for the REST API and the web UI |
+| `api-key <key>` | legacy key used for encrypted device data; not REST authentication |
 | `volume 1` | speaker volume (1 is the quietest the module offers) |
 
 ## Status
