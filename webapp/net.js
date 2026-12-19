@@ -3,15 +3,15 @@
 
 const AT = {
   key: '',
-  async request(method, path, body) {
+  async request(method, path, body, timeoutMs = 20000) {
     let timer;
     let signal;
     if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-      signal = AbortSignal.timeout(20000);
+      signal = AbortSignal.timeout(timeoutMs);
     } else {
       const controller = new AbortController();
       signal = controller.signal;
-      timer = setTimeout(() => controller.abort(), 20000);
+      timer = setTimeout(() => controller.abort(), timeoutMs);
     }
     try {
       const opt = {
@@ -49,5 +49,5 @@ const AT = {
     }
   },
   get(path) { return this.request('GET', path); },
-  put(path, body) { return this.request('PUT', path, body); }
+  put(path, body, timeoutMs) { return this.request('PUT', path, body, timeoutMs); }
 };

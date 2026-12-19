@@ -18,6 +18,8 @@ let viewGeneration = 0;
 /* ------------------------------------------------------------------ */
 
 const AT_ROLE = 'at_role';
+const OTA_MANIFEST_URL = 'https://raw.githubusercontent.com/oh2fxd/kaiku/master/fw/current.json';
+const OTA_BOARD = 'lilygo-t-twr-plus-2.1';
 
 /* The profile is a switch in the header: exactly one of Tracker and iGate is
  * on, the other button and its tab are greyed out. Clicking one selects that
@@ -119,6 +121,104 @@ function fail(e) {
   toast((e && e.message) || 'Request failed', true);
 }
 
+function versionParts(value) {
+  const match = /^v?(\d+)\.(\d+)(?:\.(\d+))?$/.exec(String(value || ''));
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3] || 0)] : null;
+}
+
+function compareVersions(a, b) {
+  const left = versionParts(a), right = versionParts(b);
+  if (!left || !right) return null;
+  for (let i = 0; i < left.length; i++)
+    if (left[i] !== right[i]) return left[i] > right[i] ? 1 : -1;
+  return 0;
+}
+
+function boardId(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+async function checkForUpdate(info, misc, current = () => true) {
+  const status = $('ota-status'), check = $('check-update'), install = $('install-update');
+  if (!status || !check || !install) return;
+  check.disabled = true;
+  install.hidden = true;
+  status.textContent = 'Checking the latest GitHub release…';
+  let timer;
+  try {
+    const controller = new AbortController();
+    timer = setTimeout(() => controller.abort(), 10000);
+    const response = await fetch(OTA_MANIFEST_URL, {
+      cache: 'no-store', signal: controller.signal
+    });
+    if (!response.ok) throw new Error('GitHub returned HTTP ' + response.status);
+    const release = await response.json();
+    if (!current()) return;
+    const comparison = compareVersions(release.version, info.version);
+    if (!comparison) throw new Error('GitHub manifest or device version is invalid');
+    if (boardId(release.board) !== boardId(OTA_BOARD) ||
+        boardId(info.device) !== boardId(OTA_BOARD)) {
+      status.textContent = 'The published OTA image targets ' + release.board +
+        '; this device is ' + info.device + '.';
+      return;
+    }
+    if (misc.fwurl || misc.fwwurl) {
+      status.textContent = 'Custom firmware URLs are configured on this device. Reset both URLs before using the GitHub update.';
+      return;
+    }
+    if (comparison === 0) {
+      status.textContent = 'Kaiku ' + info.version + ' is current.';
+      return;
+    }
+    if (comparison < 0) {
+      status.textContent = 'This device is running ' + info.version +
+        ', newer than the published release ' + release.version + '.';
+      return;
+    }
+    status.textContent = 'Kaiku ' + release.version + ' is available (installed: ' + info.version + ').';
+    install.textContent = 'Install ' + release.version;
+    install.hidden = false;
+    install.onclick = () => installUpdate(release.version, current);
+  } catch (e) {
+    if (current()) status.textContent = 'Could not check GitHub: ' + ((e && e.message) || 'request failed');
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (current()) check.disabled = false;
+  }
+}
+
+async function installUpdate(version, current) {
+  const status = $('ota-status'), check = $('check-update'), install = $('install-update');
+  if (!status || !check || !install || !window.confirm(
+    'Install Kaiku ' + version + ' from GitHub now? The tracker will reboot.')) return;
+  check.disabled = true;
+  install.disabled = true;
+  status.textContent = 'Installing Kaiku ' + version + ' and its matching web UI. Keep the tracker powered on.';
+  let rebooting = false;
+  try {
+    const result = await AT.put('/api/fwupgrade', {}, 180000);
+    if (/already current/i.test(String(result))) {
+      status.textContent = 'The tracker already has the latest firmware.';
+      install.hidden = true;
+    } else if (/upgrade success/i.test(String(result))) {
+      rebooting = true;
+      status.textContent = 'Kaiku ' + version + ' installed. The tracker is rebooting; reload this page in about a minute.';
+    } else {
+      status.textContent = String(result || 'The update request completed.');
+    }
+  } catch (e) {
+    status.textContent = e && e.auth
+      ? 'Sign in again with the device API key, then retry the update.'
+      : 'The update could not be confirmed: ' + ((e && e.message) || 'request failed') +
+        '. If the tracker is rebooting, wait a minute and reload this page.';
+  } finally {
+    if (current() && !rebooting) {
+      check.disabled = false;
+      install.disabled = false;
+    }
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* generic form                                                        */
 /* ------------------------------------------------------------------ */
@@ -198,8 +298,8 @@ async function withSave(desc, data, path, view, after) {
 /* ------------------------------------------------------------------ */
 
 async function viewStatus(v, current = () => true) {
-  const [info, aprs] = await Promise.all([
-    AT.get('/api/info'), AT.get('/api/aprs')
+  const [info, aprs, misc] = await Promise.all([
+    AT.get('/api/info'), AT.get('/api/aprs'), AT.get('/api/misc')
   ]);
   if (!current()) return;
   const pct = Number(info.vpercent);
@@ -225,8 +325,16 @@ async function viewStatus(v, current = () => true) {
   ].map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + esc(r[1]) + '</td></tr>').join('');
 
   v.innerHTML = '<div class="card"><table class="kv">' + rows + '</table></div>' +
-    '<div class="row"><button id="refresh">Refresh</button></div>';
+    '<h2>Software updates</h2>' +
+    '<div id="ota-status" class="card" role="status" aria-live="polite" aria-atomic="true">Checking the latest GitHub release…</div>' +
+    '<div class="row"><button id="check-update" type="button">Check for updates</button>' +
+    '<button id="install-update" type="button" class="primary" hidden>Install update</button>' +
+    '<button id="refresh" type="button">Refresh</button></div>' +
+    '<p class="hint">The update installs the matching firmware and web UI, then reboots the tracker. Keep it powered on.</p>';
   $('refresh').onclick = () => select('status');
+  $('check-update').onclick = () => checkForUpdate(info, misc, current);
+  $('install-update').hidden = true;
+  checkForUpdate(info, misc, current);
 }
 
 /* ------------------------------------------------------------------ */

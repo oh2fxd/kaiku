@@ -5,7 +5,12 @@ for the LilyGo T-TWR Plus 2.1 (ESP32-S3). Versions match the firmware version
 shown by the `version` command and the boot banner. Detailed engineering notes
 on each deviation from upstream live in [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md).
 
-## Unreleased
+## v4.22
+
+### Added
+
+- **Browser OTA update**: check the latest GitHub release and install the
+  matching firmware and web UI from the Status page.
 
 ## v4.21
 
