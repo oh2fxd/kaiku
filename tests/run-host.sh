@@ -40,6 +40,8 @@ cc "${flags[@]}" -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections 
 cc "${flags[@]}" -I components/ui components/ui/aprs_pos.c components/ui/test_aprs_pos.c \
     -lm -o "$out/aprs-pos"
 "$out/aprs-pos"
+cc "${flags[@]}" -I components/ui tests/test_ui_events.c -o "$out/ui-events"
+"$out/ui-events"
 node --check webapp/app.js
 node --check webapp/net.js
 node tests/test_web.js

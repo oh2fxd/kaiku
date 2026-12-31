@@ -19,6 +19,7 @@
 #include "system.h"
 #include "ui.h"
 #include "gui.h"
+#include "ui_event_logic.h"
 #include "driver/gpio.h"
 
 #define TAG "ui"
@@ -39,11 +40,11 @@ static void push_handler(void* p);
 static cond_t buttCond;  
  
  
-#define BUTT_EV_SHORT   BIT0
-#define BUTT_EV_LONG    BIT1
-#define BUTT_EV_UP      BIT2
-#define BUTT_EV_DOWN    BIT3
-#define BUTT_EV_CONFIRM BIT4
+#define BUTT_EV_SHORT   UI_BUTT_EV_SHORT
+#define BUTT_EV_LONG    UI_BUTT_EV_LONG
+#define BUTT_EV_UP      UI_BUTT_EV_UP
+#define BUTT_EV_DOWN    UI_BUTT_EV_DOWN
+#define BUTT_EV_CONFIRM UI_BUTT_EV_CONFIRM
  
 
 
@@ -52,22 +53,27 @@ static cond_t buttCond;
     (void)arg;
    
     while (true) {
-        cond_waitBits(buttCond, BUTT_EV_SHORT|BUTT_EV_LONG|BUTT_EV_UP|BUTT_EV_DOWN|BUTT_EV_CONFIRM);
-       
-        if ( cond_testBits(buttCond, BUTT_EV_UP) ) {
+        cond_waitBits(buttCond, UI_BUTT_EV_ALL);
+        ui_button_action_t action = ui_button_action(cond_testBits(buttCond, UI_BUTT_EV_ALL));
+
+        if (action == UI_BUTTON_LONG) {
+            ESP_LOGI(TAG, "Butt ev long");
+            push_handler(NULL);
+        }
+        else if (action == UI_BUTTON_UP) {
             ESP_LOGI(TAG, "Butt ev UP");
             click_handler(NULL, true);
         }  
-        else if ( cond_testBits(buttCond, BUTT_EV_DOWN) ) {
+        else if (action == UI_BUTTON_DOWN) {
             ESP_LOGI(TAG, "Butt ev DOWN");
             click_handler(NULL, false);
         }
-        else if ( cond_testBits(buttCond, BUTT_EV_SHORT) ) {
+        else if (action == UI_BUTTON_SHORT) {
             ESP_LOGI(TAG, "Butt ev short");
             click_handler(NULL, true);
         }
 #if DEVICE==T_TWR
-        else if ( cond_testBits(buttCond, BUTT_EV_CONFIRM) ) {
+        else if (action == UI_BUTTON_CONFIRM) {
             ESP_LOGI(TAG, "Butt ev confirm (wheel push)");
             if (menu_is_active())
                 push_handler(NULL);
@@ -75,10 +81,6 @@ static cond_t buttCond;
                 click_handler(NULL, true);
         }
 #endif
-        else {
-            ESP_LOGI(TAG, "Butt ev long");
-            push_handler(NULL);
-        }
         cond_clearBits(buttCond, BUTT_EV_LONG|BUTT_EV_SHORT|BUTT_EV_UP|BUTT_EV_DOWN|BUTT_EV_CONFIRM);
     }
  }  

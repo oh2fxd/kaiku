@@ -27,6 +27,7 @@
 #include "igate.h"
 #include "ui.h"
 #include "gui.h"
+#include "ui_event_logic.h"
 #include "fbuf.h"
 #include "tracker.h"
 #include "networking.h"
@@ -47,6 +48,7 @@ typedef struct {
 /* Handler functions (defined below) */
 static void mhandle_profile(void*);
 static void mhandle_send(void*);
+static void mhandle_squelch(void*);
 static void mhandle_wifi(void*); 
 static void mhandle_fwupgrade(void*); 
 static void mhandle_shutdown(void*);
@@ -58,6 +60,7 @@ static void mhandle_tracklog(void* x);
 static const MenuCommand items[] = 
 {
     { "Role",         mhandle_profile,   NULL, NULL,             false },
+    { "SQ",           mhandle_squelch,   NULL, NULL,             false },
     { "Send pos",     mhandle_send,      NULL, NULL,             false },
     { "Track log",    mhandle_tracklog,  NULL, "TRKLOG.on",      DFL_TRKLOG_ON },
     { "WiFi",         mhandle_wifi,      NULL, "WIFI.on",        DFL_WIFI_ON },
@@ -65,7 +68,11 @@ static const MenuCommand items[] =
     { "FW upgrade",   mhandle_fwupgrade, NULL, NULL,             false },
     { "Shut down",    mhandle_shutdown,  NULL, NULL,             false }
 };
-static int nitems = 7; 
+static int nitems = 8;
+static bool squelch_edit;
+static uint8_t squelch_edit_value;
+
+extern void hdl_squelch(uint8_t sq);
 
 
 
@@ -108,6 +115,15 @@ static void menu_show(int st, int sel)
         
         if (it->mc_func == mhandle_profile)
             state = igate ? "iGate" : "Tracker";
+        else if (it->mc_func == mhandle_squelch) {
+            static char squelch_state[8];
+            uint8_t value = squelch_edit && st+i == offset+sel
+                ? squelch_edit_value
+                : get_byte_param("TRX_SQUELCH", DFL_TRX_SQUELCH);
+            snprintf(squelch_state, sizeof(squelch_state), "%u%s", value,
+                     squelch_edit && st+i == offset+sel ? "*" : "");
+            state = squelch_state;
+        }
         else if (it->mc_param != NULL) {
             on = (bool) GET_BOOL_PARAM(it->mc_param, it->mc_dfl);
             state = on ? "on" : "off";
@@ -133,6 +149,7 @@ void menu_activate()
 {
     selection = 0;
     offset = 0;
+    squelch_edit = false;
     menu_active = true;
     menu_show(offset, selection); 
 }
@@ -140,6 +157,11 @@ void menu_activate()
 
 void menu_increment()
 {
+    if (squelch_edit) {
+        squelch_edit_value = ui_squelch_adjust(squelch_edit_value, 1);
+        menu_show(offset, selection);
+        return;
+    }
     if (offset+selection >= nitems-1) {
         menu_end();
         return; 
@@ -155,6 +177,11 @@ void menu_increment()
 
 void menu_decrement()
 {
+    if (squelch_edit) {
+        squelch_edit_value = ui_squelch_adjust(squelch_edit_value, -1);
+        menu_show(offset, selection);
+        return;
+    }
     if (offset+selection == 0) {
         return; 
     }
@@ -169,6 +196,17 @@ void menu_decrement()
 
 void menu_select()
 {
+    if (squelch_edit) {
+        set_byte_param("TRX_SQUELCH", squelch_edit_value);
+        hdl_squelch(squelch_edit_value);
+        squelch_edit = false;
+        menu_end();
+        return;
+    }
+    if (items[offset+selection].mc_func == mhandle_squelch) {
+        mhandle_squelch(NULL);
+        return;
+    }
     menu_end();
     if (items[offset+selection].mc_func != NULL)
         items[offset+selection].mc_func(items[offset+selection].mc_arg);
@@ -177,6 +215,7 @@ void menu_select()
 
 void menu_end()
 {
+    squelch_edit = false;
     menu_active = false; 
     status_show();
 }
@@ -332,6 +371,15 @@ static void mhandle_send(void* x) {
     }
     else
         tracker_posReport();
+}
+
+static void mhandle_squelch(void* x) {
+    (void)x;
+    squelch_edit_value = get_byte_param("TRX_SQUELCH", DFL_TRX_SQUELCH);
+    if (squelch_edit_value > 8)
+        squelch_edit_value = 8;
+    squelch_edit = true;
+    menu_show(offset, selection);
 }
 
 /* The role is one setting: enabling one profile disables the other, so the

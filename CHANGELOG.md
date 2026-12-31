@@ -5,6 +5,18 @@ for the LilyGo T-TWR Plus 2.1 (ESP32-S3). Versions match the firmware version
 shown by the `version` command and the boot banner. Detailed engineering notes
 on each deviation from upstream live in [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md).
 
+## v4.26
+
+### Added
+
+- The T-TWR display menu now shows and lets the operator adjust radio squelch
+  from 0 to 8.
+
+### Fixed
+
+- Long-press menu activation now takes priority over coalesced rotary/button
+  events, so the event dispatcher does not discard the menu action.
+
 ## v4.25
 
 ### Changed
