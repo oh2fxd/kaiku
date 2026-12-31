@@ -142,16 +142,29 @@ static void igate_beacon(void* arg)
 {
     (void) arg;
     uint32_t elapsed = 0;
+    bool was_online = false;
     for (;;) {
         sleepMs(60000);
         if (!_igate_on) {
             elapsed = 0;
+            was_online = false;
             continue;
         }
         uint16_t period = get_u16_param("IGATE.BEACON", DFL_IGATE_BEACON);
         if (period == 0) {
             elapsed = 0;
+            was_online = false;
             continue;
+        }
+        /* Send the first configured position as soon as APRS-IS is online,
+         * rather than waiting a full beacon period after boot. */
+        if (!_igate_run) {
+            was_online = false;
+            continue;
+        }
+        if (!was_online) {
+            elapsed = period;
+            was_online = true;
         }
         /* Count while the profile is active, not while the socket happens to
          * be up. Resetting on every disconnect meant that a link which drops

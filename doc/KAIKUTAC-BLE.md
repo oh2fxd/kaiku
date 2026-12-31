@@ -21,11 +21,11 @@ AX.25 without the radio HDLC FCS; Kaiku's HDLC encoder adds FCS for RF output.
 
 ### Authorization
 
-Every connection requires authenticated, encrypted pairing. Connect a local USB
-console and enter the fresh six-digit passkey printed there on the BLE client.
+Every connection requires authenticated, encrypted pairing. Enter the default
+six-digit passkey `000000` on the BLE client; no USB console is needed.
 Unauthenticated writes are rejected and RX/role notifications are withheld.
 There is no unattended “Just Works” pairing and no saved bond: reconnecting
-requires another passkey. The HTTPS API key does not authorize BLE.
+requires `000000` again. The HTTPS API key does not authorize BLE.
 
 Clients must support passkey pairing before reading the role or sending KISS
 data. Disconnecting discards partial KISS input and queued, unsent BLE frames.

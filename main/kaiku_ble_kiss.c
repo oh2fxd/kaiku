@@ -6,7 +6,7 @@
 #include <string.h>
 #include <stdatomic.h>
 #include <stdio.h>
-#include "esp_random.h"
+
 #include "ax25.h"
 
 #include "config.h"
@@ -185,12 +185,11 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_PASSKEY_ACTION: {
         if (event->passkey.params.action != BLE_SM_IOACT_DISP)
             return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+        /* Fixed default passkey: pairing must not depend on a USB console. */
         struct ble_sm_io io = {
             .action = BLE_SM_IOACT_DISP,
-            .passkey = 100000 + esp_random() % 900000
+            .passkey = 0
         };
-        /* Deliberately local console output, not forwarded through logmon. */
-        printf("BLE pairing: enter %06" PRIu32 " on your client\n", io.passkey);
         return ble_sm_inject_io(event->passkey.conn_handle, &io);
     }
     case BLE_GAP_EVENT_ENC_CHANGE:

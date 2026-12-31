@@ -5,6 +5,19 @@ for the LilyGo T-TWR Plus 2.1 (ESP32-S3). Versions match the firmware version
 shown by the `version` command and the boot banner. Detailed engineering notes
 on each deviation from upstream live in [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md).
 
+## v4.24
+
+### Fixed
+
+- The browser OTA status now accepts matching installed and published versions
+  and reports that Kaiku is already up to date.
+- iGate coordinates are rounded to the form's supported precision before
+  validation, avoiding float-rounding errors when saving settings.
+- The iGate sends its first configured position report as soon as APRS-IS
+  connects, then continues at the configured interval.
+- BLE KISS pairing uses the default passkey `000000` without requiring a USB
+  console.
+
 ## v4.23
 
 ### Added

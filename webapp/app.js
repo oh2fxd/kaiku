@@ -155,7 +155,7 @@ async function checkForUpdate(info, misc, current = () => true) {
     const release = await response.json();
     if (!current()) return;
     const comparison = compareVersions(release.version, info.version);
-    if (!comparison) throw new Error('GitHub manifest or device version is invalid');
+    if (comparison === null) throw new Error('GitHub manifest or device version is invalid');
     if (boardId(release.board) !== boardId(OTA_BOARD) ||
         boardId(info.device) !== boardId(OTA_BOARD)) {
       status.textContent = 'The published OTA image targets ' + release.board +
@@ -167,7 +167,7 @@ async function checkForUpdate(info, misc, current = () => true) {
       return;
     }
     if (comparison === 0) {
-      status.textContent = 'Kaiku ' + info.version + ' is current.';
+      status.textContent = 'Kaiku ' + info.version + ' is already up to date.';
       return;
     }
     if (comparison < 0) {
@@ -552,6 +552,10 @@ async function viewIgate(v, current = () => true) {
     '<div id="map"></div>' +
     formHTML(POS_FIELDS, a) +
     saveBar();
+  /* The API stores coordinates as floats, whose JSON decimal expansion can
+   * exceed the input's 0.00001 step. Normalize before browser validation. */
+  $('poslat').value = (Number(a.poslat) || 0).toFixed(5);
+  $('poslon').value = (Number(a.poslon) || 0).toFixed(5);
   mountMap(Number(a.poslat) || 0, Number(a.poslon) || 0);
   const user = $('user'), pass = $('passcode');
   if (user && pass) {

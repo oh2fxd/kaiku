@@ -28,7 +28,10 @@ async function main() {
     setTimeout() { return 1; }, clearTimeout() {},
     AT: { get: path => get(path) },
   };
-  vm.runInNewContext(source + '\nglobalThis.api = {viewStatus, select, distance, clock, viewRx};', context, { timeout: 1000 });
+  vm.runInNewContext(source + '\nglobalThis.api = {viewStatus, select, distance, clock, viewRx, compareVersions};', context, { timeout: 1000 });
+  assert.equal(context.api.compareVersions('v4.23', 'v4.23'), 0);
+  assert.equal(context.api.compareVersions('v4.24', 'v4.23'), 1);
+  assert.equal(context.api.compareVersions('invalid', 'v4.23'), null);
   await context.api.viewStatus(element('view'));
   assert(!element('view').innerHTML.includes('<img'));
   assert(element('view').innerHTML.includes('&lt;img'));
