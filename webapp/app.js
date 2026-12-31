@@ -193,7 +193,10 @@ async function installUpdate(version, current) {
     'Install Kaiku ' + version + ' from GitHub now? The tracker will reboot.')) return;
   check.disabled = true;
   install.disabled = true;
-  status.textContent = 'Installing Kaiku ' + version + ' and its matching web UI. Keep the tracker powered on.';
+  status.innerHTML = '<div class="ota-update"><strong>Installing Kaiku ' + esc(version) +
+    '…</strong><p>Please wait up to 3 minutes. Do not turn off or disconnect the device. ' +
+    'It will reboot automatically when the update is complete.</p>' +
+    '<div class="ota-progress" aria-hidden="true"><div class="ota-progress-bar"></div></div></div>';
   let rebooting = false;
   try {
     const result = await AT.put('/api/fwupgrade', {}, 180000);

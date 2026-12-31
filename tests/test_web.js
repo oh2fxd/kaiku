@@ -16,6 +16,7 @@ async function main() {
   let get = async path => path === '/api/info'
     ? { ap: malicious, device: malicious, vbatt: malicious, battstatus: malicious }
     : { mycall: 'N0CALL', version: 'test' };
+  let finishUpdate;
   const app = fs.readFileSync('webapp/app.js', 'utf8');
   // Keep the production functions; omit only event registration / initial login.
   const source = app.slice(0, app.indexOf("document.querySelectorAll('#nav button').forEach(b => {\n  b.onclick"));
@@ -24,14 +25,28 @@ async function main() {
       getElementById: element, querySelectorAll: () => [], querySelector: () => null
     },
     localStorage: { getItem: () => null, setItem() {} },
+    window: { confirm: () => true },
     setInterval() { return 1; }, clearInterval() {},
     setTimeout() { return 1; }, clearTimeout() {},
-    AT: { get: path => get(path) },
+    AT: {
+      get: path => get(path),
+      put: (path, body, timeout) => {
+        assert.equal(path, '/api/fwupgrade');
+        assert.equal(timeout, 180000);
+        return new Promise(resolve => { finishUpdate = resolve; });
+      }
+    },
   };
-  vm.runInNewContext(source + '\nglobalThis.api = {viewStatus, select, distance, clock, viewRx, compareVersions};', context, { timeout: 1000 });
+  vm.runInNewContext(source + '\nglobalThis.api = {viewStatus, select, distance, clock, viewRx, compareVersions, installUpdate};', context, { timeout: 1000 });
   assert.equal(context.api.compareVersions('v4.23', 'v4.23'), 0);
   assert.equal(context.api.compareVersions('v4.24', 'v4.23'), 1);
   assert.equal(context.api.compareVersions('invalid', 'v4.23'), null);
+  const pendingUpdate = context.api.installUpdate('v4.25', () => true);
+  assert(element('ota-status').innerHTML.includes('Please wait up to 3 minutes'));
+  assert(element('ota-status').innerHTML.includes('Do not turn off or disconnect the device'));
+  assert(element('ota-status').innerHTML.includes('ota-progress-bar'));
+  finishUpdate('FW upgrade success');
+  await pendingUpdate;
   await context.api.viewStatus(element('view'));
   assert(!element('view').innerHTML.includes('<img'));
   assert(element('view').innerHTML.includes('&lt;img'));
@@ -54,10 +69,11 @@ async function main() {
   assert(heard.includes('local timezone'));
   for (const date of dates) assert(heard.includes(date.toLocaleString()));
 
-  let resolveInfo, resolveAprs;
+  let resolveInfo, resolveAprs, resolveMisc;
   get = path => new Promise(resolve => {
     if (path === '/api/info') resolveInfo = resolve;
     if (path === '/api/aprs') resolveAprs = resolve;
+    if (path === '/api/misc') resolveMisc = resolve;
   });
   const stale = context.api.select('status');
   get = async () => ({ ap_0_ssid: 'safe' });
@@ -65,6 +81,7 @@ async function main() {
   const newest = element('view').innerHTML;
   resolveInfo({ device: 'STALE RESPONSE' });
   resolveAprs({ mycall: 'N0CALL' });
+  resolveMisc({});
   await stale;
   assert.equal(element('view').innerHTML, newest);
   assert(newest.includes('<h2>WiFi</h2>'));
