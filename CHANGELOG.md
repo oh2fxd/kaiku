@@ -5,6 +5,15 @@ for the LilyGo T-TWR Plus 2.1 (ESP32-S3). Versions match the firmware version
 shown by the `version` command and the boot banner. Detailed engineering notes
 on each deviation from upstream live in [doc/IMPROVEMENTS.md](doc/IMPROVEMENTS.md).
 
+## v4.27
+
+### Fixed
+
+- iGate mode is now RF-transmit-disabled: the HDLC encoder discards all
+  queued radio frames while iGate is active, including frames from non-tracker
+  sources. Switching into iGate waits for any frame already in progress to
+  finish; APRS-IS uploads remain enabled.
+
 ## v4.26
 
 ### Added

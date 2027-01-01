@@ -368,14 +368,21 @@ void hdl_igate(bool on)
 {
     xSemaphoreTake(profile_lock, portMAX_DELAY);
     if (on) {
+        /* Set the receive-only policy before waiting for any in-flight RF
+         * frame to drain; the encoder drops queued frames under this flag. */
+        set_byte_param("IGATE.on", 1);
         set_byte_param("TRACKER.on", 0);
         if (profiles_started) {
             tracker_off();
+#if !defined(ARCTIC4_UHF)
+            hdlc_wait_idle();
+#endif
             gps_set_static_only(true);
             gps_getstored();
         }
+    } else {
+        set_byte_param("IGATE.on", 0);
     }
-    set_byte_param("IGATE.on", on);
     if (profiles_started) {
         if (on)
             identity_use_profile();

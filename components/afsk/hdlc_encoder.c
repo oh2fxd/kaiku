@@ -136,6 +136,12 @@ static void hdlc_txencoder (void* arg)
       * This is a blocking call.
       */  
      buffer = fbq_get(&encoder_queue); 
+      /* iGate is receive-only on RF. Drop every queued frame source here,
+       * including user messages and KISS, not just tracker reports. */
+      if (GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON)) {
+          fbuf_release(&buffer);
+          continue;
+      }
      if (tracker_discard_stale_frame(&buffer) || kaiku_ble_discard_stale_frame(&buffer))
          continue;
      ESP_LOGI(TAG, "Got frame..");
@@ -153,11 +159,17 @@ static void hdlc_txencoder (void* arg)
         else 
            break;
       } 
-       if (tracker_discard_stale_frame(&buffer) || kaiku_ble_discard_stale_frame(&buffer)) {
+       if (GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON)) {
+          fbuf_release(&buffer);
           hdlc_idle = true;
           SIGNAL_IDLE;
           continue;
       }
+        if (tracker_discard_stale_frame(&buffer) || kaiku_ble_discard_stale_frame(&buffer)) {
+           hdlc_idle = true;
+           SIGNAL_IDLE;
+           continue;
+        }
       tx_led_on();
 #if DEVICE == ARCTIC4
       pmu_disableShutdown(true);
@@ -226,6 +238,10 @@ static void hdlc_encode_frames()
         /* The splash, preamble and inter-frame work can block long enough for
          * a peer to disconnect. Recheck at the payload handoff, not just when
          * taking the frame out of the queue. */
+        if (GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON)) {
+            fbuf_release(&buffer);
+            break;
+        }
         if (tracker_discard_stale_frame(&buffer) || kaiku_ble_discard_stale_frame(&buffer))
             break;
         fbuf_reset(&buffer);
@@ -247,6 +263,10 @@ static void hdlc_encode_frames()
         if (!fbq_eof(&encoder_queue) && (i + 1) < maxfr) {
             hdlc_encode_byte(HDLC_FLAG, true);
             buffer = fbq_get(&encoder_queue);
+            if (GET_BOOL_PARAM("IGATE.on", DFL_IGATE_ON)) {
+                fbuf_release(&buffer);
+                break;
+            }
             if (tracker_discard_stale_frame(&buffer) || kaiku_ble_discard_stale_frame(&buffer))
                 break;
             ESP_LOGI(TAG, "Add frame to transmission..");
